@@ -1,0 +1,10 @@
+User-agent: *
+Allow: /$
+Allow: /login
+Allow: /signup
+Disallow: /dashboard
+Disallow: /rooms
+Disallow: /join
+Disallow: /settings
+Disallow: /api/
+Disallow: /auth/

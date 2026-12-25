@@ -1,0 +1,11 @@
+---
+import AppLayout from '@/layouts/AppLayout.astro';
+import { RoomsView } from '@/components/app/RoomsView';
+import { loadPageProfile } from '@/lib/server/page-profile';
+
+const profile = await loadPageProfile(Astro.locals);
+---
+
+<AppLayout title="My rooms" profile={profile} active="rooms">
+  <RoomsView client:load />
+</AppLayout>

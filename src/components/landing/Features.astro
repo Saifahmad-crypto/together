@@ -1,0 +1,193 @@
+---
+import { Activity, Crown, Hash, Link2, MailCheck, Timer } from 'lucide-react';
+
+const expiryChips = ['24 hours', '7 days', '30 days', 'Never'];
+---
+
+<section id="features" class="scroll-mt-24 border-t border-line bg-bg-elevated/60 py-24 sm:py-32">
+  <div class="container-x">
+    <div class="max-w-2xl">
+      <p class="eyebrow">Features</p>
+      <h2 class="display mt-4 text-[clamp(2.4rem,5vw,3.9rem)] text-ink">
+        Small details that make a room <em class="italic text-accent">feel safe.</em>
+      </h2>
+      <p class="mt-5 max-w-xl text-[15px] leading-relaxed text-ink-2">
+        Phase 1 is deliberately focused: identity, rooms, invitations and membership — done properly, with
+        nothing sharp left lying around.
+      </p>
+    </div>
+
+    <div class="mt-14 grid gap-5 md:grid-cols-6">
+      <!-- Room codes -->
+      <article
+        class="group relative overflow-hidden rounded-3xl border border-line bg-surface p-7 transition-colors duration-300 hover:border-line-strong sm:p-9 md:col-span-4"
+      >
+        <div class="flex items-start justify-between gap-4">
+          <div class="max-w-lg">
+            <span
+              class="mb-5 inline-flex size-11 items-center justify-center rounded-2xl border border-line bg-bg text-ink"
+            >
+              <Hash className="size-5" />
+            </span>
+            <h3 class="text-[22px] font-semibold tracking-tight text-ink sm:text-2xl">
+              A code people can actually read.
+            </h3>
+            <p class="mt-3 text-[14.5px] leading-relaxed text-ink-2">
+              Eight characters from an alphabet with no 0/O or 1/I lookalikes. Generated on the server with a
+              cryptographic random source, unique across every room, and rate-limited against guessing.
+            </p>
+          </div>
+        </div>
+
+        <div class="mt-8 flex flex-wrap items-center gap-2.5" aria-hidden>
+          <span
+            class="rounded-xl border border-accent/30 bg-accent-soft px-3.5 py-2.5 font-mono text-[15px] font-medium tracking-[0.08em] text-accent-strong sm:text-base dark:text-accent"
+          >
+            K7M4-P2QX
+          </span>
+          <span
+            class="rounded-xl border border-line bg-bg px-3.5 py-2.5 font-mono text-[15px] tracking-[0.08em] text-ink-2 sm:text-base"
+          >
+            R8WT-9HMN
+          </span>
+          <span
+            class="rounded-xl border border-line bg-bg px-3.5 py-2.5 font-mono text-[15px] tracking-[0.08em] text-ink-3 line-through decoration-ink-3/60 sm:text-base"
+          >
+            0O1I-L1O0
+          </span>
+          <span class="text-[12.5px] text-ink-3">← never generated</span>
+        </div>
+      </article>
+
+      <!-- Expiring links -->
+      <article
+        class="flex flex-col rounded-3xl border border-line bg-surface p-7 transition-colors duration-300 hover:border-line-strong sm:p-8 md:col-span-2"
+      >
+        <span
+          class="mb-5 inline-flex size-11 items-center justify-center rounded-2xl border border-line bg-bg text-ink"
+        >
+          <Timer className="size-5" />
+        </span>
+        <h3 class="text-[19px] font-semibold tracking-tight text-ink">Links that know when to stop.</h3>
+        <p class="mt-2.5 text-[14.5px] leading-relaxed text-ink-2">
+          Every invitation link carries its own expiry, optional use limit and instant revoke. Old links stop
+          working the moment you say so.
+        </p>
+        <div class="mt-auto flex flex-wrap gap-2 pt-7" aria-hidden>
+          {
+            expiryChips.map((chip, index) => (
+              <span
+                class:list={[
+                  'rounded-full border px-3 py-1.5 font-mono text-[11.5px]',
+                  index === 1
+                    ? 'border-accent/30 bg-accent-soft text-accent-strong dark:text-accent'
+                    : 'border-line bg-bg text-ink-2',
+                ]}
+              >
+                {chip}
+              </span>
+            ))
+          }
+        </div>
+      </article>
+
+      <!-- Email-locked invitations -->
+      <article
+        class="flex flex-col rounded-3xl border border-line bg-surface p-7 transition-colors duration-300 hover:border-line-strong sm:p-8 md:col-span-2"
+      >
+        <span
+          class="mb-5 inline-flex size-11 items-center justify-center rounded-2xl border border-line bg-bg text-ink"
+        >
+          <MailCheck className="size-5" />
+        </span>
+        <h3 class="text-[19px] font-semibold tracking-tight text-ink">Locked to one inbox.</h3>
+        <p class="mt-2.5 text-[14.5px] leading-relaxed text-ink-2">
+          Send an invitation to a specific email address. Only that verified account can redeem it — everyone
+          else is politely turned away.
+        </p>
+        <div
+          class="mt-auto flex items-center gap-2.5 rounded-2xl border border-line bg-bg px-3.5 py-3 font-mono text-[12.5px] text-ink-2"
+          aria-hidden
+        >
+          <span class="size-1.5 rounded-full bg-good"></span>
+          m•••@studio.co
+          <span class="ml-auto text-good">only</span>
+        </div>
+      </article>
+
+      <!-- Roles -->
+      <article
+        class="flex flex-col rounded-3xl border border-line bg-surface p-7 transition-colors duration-300 hover:border-line-strong sm:p-8 md:col-span-2"
+      >
+        <span
+          class="mb-5 inline-flex size-11 items-center justify-center rounded-2xl border border-line bg-bg text-ink"
+        >
+          <Crown className="size-5" />
+        </span>
+        <h3 class="text-[19px] font-semibold tracking-tight text-ink">Owner and members, clearly apart.</h3>
+        <p class="mt-2.5 text-[14.5px] leading-relaxed text-ink-2">
+          Whoever creates a room owns it. Owners invite, edit and delete; members join, open and leave. The
+          server checks it every single time.
+        </p>
+        <div class="mt-auto space-y-2 pt-7" aria-hidden>
+          <div class="flex items-center gap-2.5 rounded-2xl border border-line bg-bg px-3 py-2.5">
+            <span
+              class="flex size-7 items-center justify-center rounded-full bg-[#d9552a] text-[10px] font-semibold text-white"
+              >AM</span
+            >
+            <span class="text-[13px] font-medium text-ink">Amara</span>
+            <span class="ml-auto rounded-full bg-accent-soft px-2 py-0.5 text-[10.5px] font-medium text-accent-strong dark:text-accent"
+              >Owner</span
+            >
+          </div>
+          <div class="flex items-center gap-2.5 rounded-2xl border border-line bg-bg px-3 py-2.5">
+            <span
+              class="flex size-7 items-center justify-center rounded-full bg-[#1d7573] text-[10px] font-semibold text-white"
+              >JK</span
+            >
+            <span class="text-[13px] font-medium text-ink">Jonas</span>
+            <span class="ml-auto rounded-full bg-surface-2 px-2 py-0.5 text-[10.5px] font-medium text-ink-2"
+              >Member</span
+            >
+          </div>
+        </div>
+      </article>
+
+      <!-- Activity -->
+      <article
+        class="flex flex-col rounded-3xl border border-line bg-surface p-7 transition-colors duration-300 hover:border-line-strong sm:p-8 md:col-span-2"
+      >
+        <span
+          class="mb-5 inline-flex size-11 items-center justify-center rounded-2xl border border-line bg-bg text-ink"
+        >
+          <Activity className="size-5" />
+        </span>
+        <h3 class="text-[19px] font-semibold tracking-tight text-ink">A quiet record of who's here.</h3>
+        <p class="mt-2.5 text-[14.5px] leading-relaxed text-ink-2">
+          The dashboard shows recent rooms and recent activity — who joined, who left, which links were
+          created or revoked — without turning into a noisy feed.
+        </p>
+        <ul class="mt-auto space-y-3 pt-7 text-[13px] text-ink-2" aria-hidden>
+          <li class="flex items-center gap-2.5">
+            <span class="size-1.5 rounded-full bg-accent"></span>
+            <span><strong class="font-medium text-ink">Amara</strong> created the room</span>
+          </li>
+          <li class="flex items-center gap-2.5">
+            <span class="size-1.5 rounded-full bg-good"></span>
+            <span><strong class="font-medium text-ink">Maya</strong> joined via invitation</span>
+          </li>
+          <li class="flex items-center gap-2.5">
+            <span class="size-1.5 rounded-full bg-ink-3"></span>
+            <span><strong class="font-medium text-ink">Amara</strong> created an invite link</span>
+          </li>
+        </ul>
+      </article>
+    </div>
+
+    <p class="mt-10 flex items-center gap-2 text-[13px] text-ink-3">
+      <Link2 className="size-4" />
+      Coming in later phases: sharing files inside rooms, chat and realtime transfers. Phase 1 sticks to the
+      foundation.
+    </p>
+  </div>
+</section>

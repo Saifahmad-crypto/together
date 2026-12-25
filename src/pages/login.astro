@@ -1,0 +1,17 @@
+---
+import AuthLayout from '@/layouts/AuthLayout.astro';
+import { LoginForm } from '@/components/auth/LoginForm';
+import { getUserTheme } from '@/lib/server/theme';
+
+const userTheme = await getUserTheme(Astro.locals);
+---
+
+<AuthLayout
+  title="Sign in — TOGETHER"
+  heading="Welcome back."
+  subheading="Sign in to open your rooms, catch up on activity and pick up where you left off."
+  panel="login"
+  userTheme={userTheme}
+>
+  <LoginForm client:load />
+</AuthLayout>

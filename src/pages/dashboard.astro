@@ -1,0 +1,11 @@
+---
+import AppLayout from '@/layouts/AppLayout.astro';
+import { DashboardView } from '@/components/app/DashboardView';
+import { loadPageProfile } from '@/lib/server/page-profile';
+
+const profile = await loadPageProfile(Astro.locals);
+---
+
+<AppLayout title="Dashboard" profile={profile} active="dashboard">
+  <DashboardView client:load />
+</AppLayout>

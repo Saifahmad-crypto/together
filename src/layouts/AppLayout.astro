@@ -1,0 +1,27 @@
+---
+import BaseLayout from './BaseLayout.astro';
+import { AppShell, type ShellSection } from '@/components/app/AppShell';
+import type { Profile } from '@/lib/types';
+
+interface Props {
+  title: string;
+  profile: Profile;
+  active: ShellSection;
+}
+
+const { title, profile, active } = Astro.props;
+
+const shellUser = {
+  displayName: profile.displayName,
+  email: profile.email,
+  emailVerified: profile.emailVerified,
+  avatarUrl: profile.avatarUrl,
+  avatarColor: profile.avatarColor,
+};
+---
+
+<BaseLayout title={`${title} — TOGETHER`} noIndex userTheme={profile.theme}>
+  <AppShell client:load active={active} user={shellUser}>
+    <slot />
+  </AppShell>
+</BaseLayout>

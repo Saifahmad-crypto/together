@@ -1,0 +1,14 @@
+---
+import AppLayout from '@/layouts/AppLayout.astro';
+import { RoomDetailView } from '@/components/app/RoomDetailView';
+import { loadPageProfile } from '@/lib/server/page-profile';
+
+const profile = await loadPageProfile(Astro.locals);
+const roomId = Astro.params.id ?? '';
+const justCreated = Astro.url.searchParams.get('created') === '1';
+const justJoined = Astro.url.searchParams.get('joined') === '1';
+---
+
+<AppLayout title="Room" profile={profile} active="rooms">
+  <RoomDetailView client:load roomId={roomId} justCreated={justCreated} justJoined={justJoined} />
+</AppLayout>

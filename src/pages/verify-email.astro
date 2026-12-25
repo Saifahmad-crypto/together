@@ -1,0 +1,29 @@
+---
+import AuthLayout from '@/layouts/AuthLayout.astro';
+import { VerifyEmailPanel } from '@/components/auth/VerifyEmailPanel';
+import { getUserTheme } from '@/lib/server/theme';
+import { isEmailVerified } from '@/lib/server/profiles';
+
+const user = Astro.locals.user;
+const userTheme = await getUserTheme(Astro.locals);
+const verified = Boolean(user && isEmailVerified(user));
+---
+
+<AuthLayout
+  title="Verify your email — TOGETHER"
+  heading={verified ? 'You’re all set.' : 'One last step.'}
+  subheading={
+    verified
+      ? 'Your email address is confirmed.'
+      : 'Verifying your email keeps your account recoverable and unlocks invitations addressed to you.'
+  }
+  panel="signup"
+  userTheme={userTheme}
+>
+  <VerifyEmailPanel
+    client:load
+    initialEmail={user?.email ?? ''}
+    isAuthed={Boolean(user)}
+    verified={verified}
+  />
+</AuthLayout>

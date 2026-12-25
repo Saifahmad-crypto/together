@@ -1,0 +1,32 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import LandingNav from '@/components/landing/LandingNav.astro';
+import Hero from '@/components/landing/Hero.astro';
+import HowItWorks from '@/components/landing/HowItWorks.astro';
+import Features from '@/components/landing/Features.astro';
+import Security from '@/components/landing/Security.astro';
+import ClosingCta from '@/components/landing/ClosingCta.astro';
+import LandingFooter from '@/components/landing/LandingFooter.astro';
+import { getUserTheme } from '@/lib/server/theme';
+
+const isAuthed = Boolean(Astro.locals.user);
+const userTheme = await getUserTheme(Astro.locals);
+---
+
+<BaseLayout
+  title="TOGETHER — Everything, in one place."
+  description="TOGETHER gives your people one calm, private room. Create a room, share a code or an invitation link, and everyone lands in the same place — on any device."
+  userTheme={userTheme}
+>
+  <div class="flex min-h-dvh flex-col">
+    <LandingNav isAuthed={isAuthed} />
+    <main class="flex-1">
+      <Hero isAuthed={isAuthed} />
+      <HowItWorks />
+      <Features />
+      <Security />
+      <ClosingCta isAuthed={isAuthed} />
+    </main>
+    <LandingFooter isAuthed={isAuthed} />
+  </div>
+</BaseLayout>

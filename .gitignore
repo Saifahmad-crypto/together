@@ -1,0 +1,26 @@
+# build output
+dist/
+.vercel/
+.astro/
+
+# dependencies
+node_modules/
+
+# environment — never commit real credentials
+.env
+.env.local
+.env.*.local
+
+# test artifacts
+test-results/
+playwright-report/
+blob-report/
+.playwright/
+coverage/
+
+# local tooling
+.tmp/
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db

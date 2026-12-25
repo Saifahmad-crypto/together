@@ -1,0 +1,212 @@
+---
+import { ArrowUpRight, Check, Clock, Lock, LogIn } from 'lucide-react';
+
+interface Props {
+  isAuthed: boolean;
+}
+
+const { isAuthed } = Astro.props;
+const createHref = isAuthed ? '/dashboard?new=1' : '/signup';
+
+// Decorative QR-like tile for the floating invite card (not a real code).
+const qrPattern = [
+  1, 1, 1, 0, 1, 1, 1,
+  1, 0, 1, 0, 0, 0, 1,
+  1, 1, 1, 0, 1, 0, 1,
+  0, 0, 0, 1, 1, 1, 0,
+  1, 1, 0, 1, 0, 1, 1,
+  1, 0, 1, 0, 1, 0, 0,
+  1, 1, 1, 1, 0, 1, 1,
+];
+
+const proofPoints = ['Private by default', 'Works on every device', 'No app to install'];
+---
+
+<section class="relative overflow-hidden pb-28 pt-28 sm:pb-36 sm:pt-36 lg:pt-44">
+  <!-- Ambient background -->
+  <div aria-hidden class="pointer-events-none absolute inset-0 -z-10">
+    <div
+      class="dot-grid absolute inset-x-0 top-0 h-[720px] opacity-55 [mask-image:radial-gradient(ellipse_70%_62%_at_50%_0%,black,transparent)]"
+    >
+    </div>
+    <div
+      class="absolute -top-44 right-[-12%] size-[600px] rounded-full bg-[radial-gradient(circle,var(--accent-soft),transparent_65%)] opacity-90"
+    >
+    </div>
+    <div
+      class="absolute left-[-18%] top-[380px] size-[520px] rounded-full bg-[radial-gradient(circle,var(--surface-2),transparent_70%)]"
+    >
+    </div>
+  </div>
+
+  <div class="container-x">
+    <div class="grid items-center gap-20 lg:grid-cols-[1.02fr_0.98fr] lg:gap-12">
+      <!-- Copy -->
+      <div class="max-w-2xl">
+        <p
+          class="inline-flex animate-rise items-center gap-2.5 rounded-full border border-line bg-surface/70 py-1.5 pl-2.5 pr-4 text-[12px] font-medium text-ink-2 backdrop-blur"
+        >
+          <span class="relative flex size-2.5 items-center justify-center">
+            <span class="absolute size-2.5 animate-pulse-soft rounded-full bg-accent/35"></span>
+            <span class="absolute size-1.5 rounded-full bg-accent"></span>
+          </span>
+          Private rooms for every device
+        </p>
+
+        <h1 class="display mt-7 animate-rise text-[clamp(3.5rem,9.5vw,7.4rem)] text-ink [animation-delay:70ms]">
+          Everything,<br />
+          <em class="italic text-accent">in one place.</em>
+        </h1>
+
+        <p class="mt-7 max-w-xl animate-rise text-[17px] leading-relaxed text-ink-2 [animation-delay:140ms] sm:text-lg">
+          TOGETHER gives your people one calm, private room to gather around. Share a code or an invitation
+          link — every phone, tablet and laptop lands in the same place.
+        </p>
+
+        <div class="mt-9 flex animate-rise flex-col gap-3 [animation-delay:210ms] sm:flex-row sm:items-center">
+          <a
+            href={createHref}
+            class="group inline-flex h-13 items-center justify-center gap-2 rounded-full bg-accent px-7 text-[15px] font-medium text-accent-ink shadow-[0_18px_36px_-16px_var(--accent)] transition-all duration-200 hover:bg-accent-strong active:scale-[0.98]"
+          >
+            Create a room
+            <ArrowUpRight className="size-4.5 transition-transform duration-300 ease-soft group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+          </a>
+          <a
+            href="/join"
+            class="inline-flex h-13 items-center justify-center gap-2 rounded-full border border-line-strong bg-surface/70 px-7 text-[15px] font-medium text-ink backdrop-blur transition-all duration-200 hover:border-ink-3 hover:bg-surface active:scale-[0.98]"
+          >
+            <LogIn className="size-4.5 text-ink-2" />
+            Join a room
+          </a>
+        </div>
+
+        <ul class="mt-8 flex animate-rise flex-wrap gap-x-6 gap-y-2.5 [animation-delay:280ms]">
+          {
+            proofPoints.map((point) => (
+              <li class="inline-flex items-center gap-2 text-[13px] text-ink-2">
+                <span class="flex size-4.5 items-center justify-center rounded-full bg-good-soft text-good">
+                  <Check className="size-3" strokeWidth={2.5} />
+                </span>
+                {point}
+              </li>
+            ))
+          }
+        </ul>
+      </div>
+
+      <!-- Product vignette -->
+      <div class="relative mx-auto w-full max-w-[540px] animate-rise [animation-delay:220ms] lg:max-w-none">
+        <div
+          aria-hidden
+          class="absolute -inset-12 -z-10 rounded-[56px] bg-[radial-gradient(closest-side,var(--accent-soft),transparent)] opacity-80 blur-2xl"
+        >
+        </div>
+
+        <div class="relative">
+          <!-- Main room card -->
+          <div
+            class="paper-grain relative rounded-[32px] border border-line bg-surface p-6 shadow-[0_44px_100px_-44px_rgba(28,20,10,0.45)] sm:p-8"
+          >
+            <div class="flex items-center justify-between gap-4">
+              <span class="eyebrow text-[10.5px]">Room · Private</span>
+              <div class="flex -space-x-2.5" aria-hidden>
+                <span
+                  class="flex size-8 items-center justify-center rounded-full border-2 border-surface bg-[#d9552a] text-[10px] font-semibold text-white"
+                >
+                  AM
+                </span>
+                <span
+                  class="flex size-8 items-center justify-center rounded-full border-2 border-surface bg-[#1d7573] text-[10px] font-semibold text-white"
+                >
+                  JK
+                </span>
+                <span
+                  class="flex size-8 items-center justify-center rounded-full border-2 border-surface bg-[#4853b5] text-[10px] font-semibold text-white"
+                >
+                  SR
+                </span>
+                <span
+                  class="flex size-8 items-center justify-center rounded-full border-2 border-surface bg-surface-2 text-[10px] font-medium text-ink-2"
+                >
+                  +2
+                </span>
+              </div>
+            </div>
+
+            <h2 class="display mt-6 text-[38px] leading-[1.02] text-ink sm:text-[46px]">Weekend in Lisbon</h2>
+            <p class="mt-2.5 max-w-sm text-sm leading-relaxed text-ink-2">
+              Flights, the apartment shortlist, and who's bringing the good camera.
+            </p>
+
+            <div class="mt-7 rounded-2xl border border-dashed border-line-strong bg-bg/60 px-4.5 py-4 sm:px-5">
+              <div class="flex items-center justify-between gap-4">
+                <div>
+                  <span class="eyebrow text-[10px]">Room code</span>
+                  <p class="mt-1.5 font-mono text-[26px] font-medium tracking-[0.06em] text-ink sm:text-[30px]">
+                    K7M4-P2QX
+                  </p>
+                </div>
+                <span
+                  class="inline-flex size-10 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-ink-2"
+                  aria-hidden
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" class="size-4">
+                    <rect x="9" y="9" width="11" height="11" rx="2.5"></rect>
+                    <path d="M5 15V6.5A2.5 2.5 0 0 1 7.5 4H15" stroke-linecap="round"></path>
+                  </svg>
+                </span>
+              </div>
+            </div>
+
+            <div class="mt-5 flex items-center justify-between text-[12.5px] text-ink-2">
+              <span class="inline-flex items-center gap-2">
+                <span class="size-1.5 rounded-full bg-good"></span>
+                5 members
+              </span>
+              <span class="inline-flex items-center gap-1.5">
+                <Lock className="size-3.5" />
+                Invitation only
+              </span>
+            </div>
+          </div>
+
+          <!-- Floating invitation card -->
+          <div
+            class="absolute -bottom-11 left-3 flex w-[244px] animate-float items-start gap-3.5 rounded-3xl border border-line bg-surface p-4 shadow-[0_30px_60px_-28px_rgba(28,20,10,0.45)] sm:-left-9 sm:w-[262px]"
+            style="animation-delay:-2.2s"
+          >
+            <div class="grid shrink-0 grid-cols-7 gap-[2.5px] rounded-xl border border-line bg-[#fffdf9] p-2" aria-hidden>
+              {
+                qrPattern.map((cell) => (
+                  <span class:list={['size-[5px] rounded-[1px]', cell ? 'bg-[#1b1916]' : 'bg-transparent']} />
+                ))
+              }
+            </div>
+            <div class="min-w-0 pt-0.5">
+              <p class="text-[13px] font-semibold text-ink">Invitation link</p>
+              <p class="mt-1 truncate font-mono text-[10.5px] text-ink-3">/join?invite=9fK2…</p>
+              <p
+                class="mt-3 inline-flex items-center gap-1 rounded-full bg-good-soft px-2 py-0.5 text-[10.5px] font-medium text-good"
+              >
+                <Clock className="size-3" />
+                Expires in 7 days
+              </p>
+            </div>
+          </div>
+
+          <!-- Floating activity pill -->
+          <div
+            class="absolute -right-3 -top-6 hidden animate-float items-center gap-2.5 rounded-full border border-line bg-surface py-2 pl-2 pr-4 shadow-[0_22px_50px_-24px_rgba(28,20,10,0.45)] sm:-right-5 md:flex"
+            style="animation-delay:-4.4s"
+          >
+            <span
+              class="flex size-7 items-center justify-center rounded-full bg-[#84479a] text-[10px] font-semibold text-white"
+              aria-hidden>M</span
+            >
+            <span class="text-[12.5px] text-ink"><strong class="font-semibold">Maya</strong> joined the room</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

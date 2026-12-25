@@ -1,0 +1,80 @@
+---
+import '@fontsource/instrument-serif/latin-400.css';
+import '@fontsource/instrument-serif/latin-400-italic.css';
+import '@fontsource-variable/geist/wght.css';
+import '@fontsource-variable/geist-mono/wght.css';
+import '../styles/global.css';
+import type { ThemePreference } from '@/lib/types';
+
+interface Props {
+  title: string;
+  description?: string;
+  noIndex?: boolean;
+  /** Preference applied when the visitor has no device-local choice. */
+  themeDefault?: ThemePreference;
+  /** Signed-in visitor's saved preference — wins over the device choice. */
+  userTheme?: ThemePreference | null;
+  bodyClass?: string;
+}
+
+const {
+  title,
+  description = 'TOGETHER is a calm, private place for your rooms — share a code or an invitation link and everyone lands in the same space, on any device. Everything, in one place.',
+  noIndex = false,
+  themeDefault = 'system',
+  userTheme = null,
+  bodyClass = '',
+} = Astro.props;
+---
+
+<!doctype html>
+<html lang="en" data-theme-default={themeDefault} data-user-theme={userTheme ?? undefined}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta name="generator" content={Astro.generator} />
+    <meta name="theme-color" content="#f4f1ea" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#12100d" media="(prefers-color-scheme: dark)" />
+    {noIndex ? <meta name="robots" content="noindex, nofollow" /> : null}
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="TOGETHER" />
+    <meta name="twitter:card" content="summary_large_image" />
+
+    <!-- Apply the saved theme before first paint so there is never a flash. -->
+    <script is:inline>
+      (function () {
+        try {
+          var root = document.documentElement;
+          var userTheme = root.dataset.userTheme;
+          var stored = null;
+          try { stored = localStorage.getItem('together-theme'); } catch (e) {}
+          var pref = userTheme === 'light' || userTheme === 'dark' || userTheme === 'system'
+            ? userTheme
+            : (stored === 'light' || stored === 'dark' || stored === 'system' ? stored : root.dataset.themeDefault || 'system');
+          if (userTheme && stored && stored !== userTheme) {
+            try { localStorage.setItem('together-theme', userTheme); } catch (e) {}
+          }
+          var mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+          var dark = pref === 'dark' || (pref === 'system' && mq && mq.matches);
+          document.documentElement.classList.toggle('dark', !!dark);
+          document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+          document.documentElement.dataset.theme = pref;
+          if (pref === 'system' && mq && mq.addEventListener) {
+            mq.addEventListener('change', function (event) {
+              document.documentElement.classList.toggle('dark', event.matches);
+              document.documentElement.style.colorScheme = event.matches ? 'dark' : 'light';
+            });
+          }
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body class={bodyClass}>
+    <slot />
+  </body>
+</html>

@@ -1,0 +1,13 @@
+---
+import AppLayout from '@/layouts/AppLayout.astro';
+import { JoinView } from '@/components/app/JoinView';
+import { loadPageProfile } from '@/lib/server/page-profile';
+
+const profile = await loadPageProfile(Astro.locals);
+const invite = Astro.url.searchParams.get('invite')?.trim() || null;
+const code = Astro.url.searchParams.get('code')?.trim() || null;
+---
+
+<AppLayout title="Join a room" profile={profile} active="join">
+  <JoinView client:load initialToken={invite} initialCode={code} />
+</AppLayout>

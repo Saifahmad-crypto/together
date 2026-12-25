@@ -1,0 +1,70 @@
+---
+import { Logo } from '@/components/ui/Logo';
+
+interface Props {
+  isAuthed: boolean;
+}
+
+const { isAuthed } = Astro.props;
+const year = new Date().getFullYear();
+---
+
+<footer class="border-t border-line py-12 sm:py-14">
+  <div class="container-x">
+    <div class="flex flex-col gap-10 md:flex-row md:items-start md:justify-between">
+      <div class="max-w-xs">
+        <Logo />
+        <p class="mt-4 text-[13.5px] leading-relaxed text-ink-2">
+          A calm, private place for the rooms that matter. Everything, in one place.
+        </p>
+      </div>
+
+      <div class="grid grid-cols-2 gap-10 sm:grid-cols-3 sm:gap-16">
+        <div>
+          <p class="eyebrow text-[10px]">Product</p>
+          <ul class="mt-4 space-y-2.5 text-[13.5px]">
+            <li><a href="#how-it-works" class="text-ink-2 transition-colors hover:text-ink">How it works</a></li>
+            <li><a href="#features" class="text-ink-2 transition-colors hover:text-ink">Features</a></li>
+            <li><a href="#security" class="text-ink-2 transition-colors hover:text-ink">Security</a></li>
+          </ul>
+        </div>
+        <div>
+          <p class="eyebrow text-[10px]">Account</p>
+          <ul class="mt-4 space-y-2.5 text-[13.5px]">
+            {
+              isAuthed ? (
+                <>
+                  <li><a href="/dashboard" class="text-ink-2 transition-colors hover:text-ink">Dashboard</a></li>
+                  <li><a href="/rooms" class="text-ink-2 transition-colors hover:text-ink">My rooms</a></li>
+                  <li><a href="/settings" class="text-ink-2 transition-colors hover:text-ink">Settings</a></li>
+                </>
+              ) : (
+                <>
+                  <li><a href="/signup" class="text-ink-2 transition-colors hover:text-ink">Create an account</a></li>
+                  <li><a href="/login" class="text-ink-2 transition-colors hover:text-ink">Sign in</a></li>
+                  <li><a href="/login" class="text-ink-2 transition-colors hover:text-ink">Forgot password</a></li>
+                </>
+              )
+            }
+          </ul>
+        </div>
+        <div>
+          <p class="eyebrow text-[10px]">Rooms</p>
+          <ul class="mt-4 space-y-2.5 text-[13.5px]">
+            <li><a href="/join" class="text-ink-2 transition-colors hover:text-ink">Join with a code</a></li>
+            <li><a href={isAuthed ? '/dashboard?new=1' : '/signup'} class="text-ink-2 transition-colors hover:text-ink">Create a room</a></li>
+            <li><a href="/dashboard" class="text-ink-2 transition-colors hover:text-ink">My rooms</a></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="mt-12 flex flex-col gap-3 border-t border-line pt-6 text-[12.5px] text-ink-3 sm:flex-row sm:items-center sm:justify-between">
+      <p>© {year} TOGETHER. Phase 1 — Foundation.</p>
+      <p class="inline-flex items-center gap-2">
+        <span class="size-1.5 rounded-full bg-good"></span>
+        Private rooms. No public directory.
+      </p>
+    </div>
+  </div>
+</footer>

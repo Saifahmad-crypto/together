@@ -1,0 +1,63 @@
+---
+import { DoorOpen, Share2, Sparkles } from 'lucide-react';
+
+const steps = [
+  {
+    number: '01',
+    icon: DoorOpen,
+    title: 'Create a room',
+    body: 'Give it a name, add a line of context, and TOGETHER sets up a private room with its own code and invitation link — instantly.',
+  },
+  {
+    number: '02',
+    icon: Share2,
+    title: 'Bring your people in',
+    body: 'Share the code, send the link, or let them scan the QR. Invitations can expire, run out after a set number of joins, or be locked to one email.',
+  },
+  {
+    number: '03',
+    icon: Sparkles,
+    title: 'Everything lands in one place',
+    body: 'Everyone you invite sees the same room on phone, tablet or laptop. No downloads, no hunting for the right thread.',
+  },
+];
+---
+
+<section id="how-it-works" class="scroll-mt-24 border-t border-line py-24 sm:py-32">
+  <div class="container-x">
+    <div class="flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
+      <div class="max-w-xl">
+        <p class="eyebrow">How it works</p>
+        <h2 class="display mt-4 text-[clamp(2.4rem,5vw,3.9rem)] text-ink">
+          Three steps from scattered <em class="italic text-accent">to together.</em>
+        </h2>
+      </div>
+      <p class="max-w-sm text-[15px] leading-relaxed text-ink-2 md:pb-1.5">
+        No folders to zip, no group chats to dig through. Just a room, a code your people can remember, and
+        a link that does the inviting for you.
+      </p>
+    </div>
+
+    <ol class="mt-14 grid gap-5 md:grid-cols-3 md:gap-6">
+      {
+        steps.map((step) => {
+          const Icon = step.icon;
+          return (
+            <li class="group relative flex flex-col rounded-3xl border border-line bg-surface p-7 transition-all duration-300 ease-soft hover:-translate-y-1 hover:border-line-strong hover:shadow-[0_28px_60px_-36px_rgba(28,20,10,0.35)] sm:p-8">
+              <div class="flex items-center justify-between">
+                <span class="display text-[44px] leading-none text-ink/15 transition-colors duration-300 group-hover:text-accent/40">
+                  {step.number}
+                </span>
+                <span class="flex size-11 items-center justify-center rounded-2xl border border-line bg-bg text-ink transition-colors duration-300 group-hover:border-accent/30 group-hover:bg-accent-soft group-hover:text-accent-strong dark:group-hover:text-accent">
+                  <Icon className="size-5" />
+                </span>
+              </div>
+              <h3 class="mt-8 text-[19px] font-semibold tracking-tight text-ink">{step.title}</h3>
+              <p class="mt-3 text-[14.5px] leading-relaxed text-ink-2">{step.body}</p>
+            </li>
+          );
+        })
+      }
+    </ol>
+  </div>
+</section>

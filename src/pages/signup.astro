@@ -1,0 +1,17 @@
+---
+import AuthLayout from '@/layouts/AuthLayout.astro';
+import { SignupForm } from '@/components/auth/SignupForm';
+import { getUserTheme } from '@/lib/server/theme';
+
+const userTheme = await getUserTheme(Astro.locals);
+---
+
+<AuthLayout
+  title="Create your account — TOGETHER"
+  heading="Make a room for it."
+  subheading="Create your account, name your first room, and invite your people with a code or a link."
+  panel="signup"
+  userTheme={userTheme}
+>
+  <SignupForm client:load />
+</AuthLayout>

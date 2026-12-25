@@ -1,0 +1,362 @@
+#!/usr/bin/env node
+// ============================================================================
+// LOCAL TEST STACK — PostgreSQL + PostgREST + auth emulator + gateway proxy.
+//
+//   node scripts/dev-stack/stack.mjs up      start PostgREST, emulator, proxy
+//   node scripts/dev-stack/stack.mjs down    stop those three processes
+//   node scripts/dev-stack/stack.mjs reset   drop + re-apply bootstrap & migrations
+//   node scripts/dev-stack/stack.mjs status  show what's running
+//
+// The heavy lifting (PostgreSQL 16 binaries, PostgREST binary, database
+// cluster) lives outside the repo in a stack directory:
+//   TOGETHER_STACK_DIR  (default: <temp>/opencode/sb-local)
+// See docs/LOCAL-TESTING.md for how the directory is laid out.
+//
+// This harness is only for local development and automated tests. It is NOT
+// how the app runs in production (that's a hosted Supabase project).
+// ============================================================================
+
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import pg from 'pg';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '..', '..');
+
+// Test-only fixed secret shared by PostgREST and the auth emulator. It signs
+// the local anon / service_role keys in .env and every emulated user JWT.
+// Never reuse this value anywhere real.
+const LOCAL_JWT_SECRET = process.env.LOCAL_JWT_SECRET || 'together-local-dev-jwt-secret-change-me-0123456789';
+
+const STACK_DIR = process.env.TOGETHER_STACK_DIR || path.join(os.tmpdir(), 'opencode', 'sb-local');
+const PG_BIN = path.join(STACK_DIR, 'bin', 'pg', 'pgsql', 'bin');
+const PG_DATA = path.join(STACK_DIR, 'pgdata');
+const PG_PORT = Number(process.env.LOCAL_PG_PORT || 5499);
+const PG_DB = process.env.LOCAL_PG_DB || 'together';
+const POSTGREST_EXE = path.join(STACK_DIR, 'bin', 'postgrest', 'postgrest.exe');
+const POSTGREST_PORT = Number(process.env.POSTGREST_PORT || 54323);
+const AUTH_PORT = Number(process.env.AUTH_EMULATOR_PORT || 54324);
+const PROXY_PORT = Number(process.env.PROXY_PORT || 54321);
+const STATE_FILE = path.join(STACK_DIR, 'stack.json');
+const LOG_DIR = path.join(STACK_DIR, 'logs');
+
+function envFileValue(name, fallback = '') {
+  if (process.env[name]) return process.env[name];
+  try {
+    const text = fs.readFileSync(path.join(REPO_ROOT, '.env'), 'utf8');
+    for (const line of text.split(/\r?\n/)) {
+      const match = /^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/.exec(line);
+      if (match && match[1] === name) return match[2].replace(/^["']|["']$/g, '');
+    }
+  } catch {
+    /* no .env */
+  }
+  return fallback;
+}
+
+const SITE_URL = envFileValue('PUBLIC_SITE_URL', 'http://localhost:4321') || 'http://localhost:4321';
+const ADMIN_DB_URL = `postgres://postgres@127.0.0.1:${PG_PORT}/${PG_DB}`;
+
+// ---------------------------------------------------------------------------
+// Utilities
+// ---------------------------------------------------------------------------
+
+function log(message) {
+  console.log(`[stack] ${message}`);
+}
+
+function portOpen(port, host = '127.0.0.1', timeout = 500) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ port, host });
+    const done = (result) => {
+      socket.destroy();
+      resolve(result);
+    };
+    socket.setTimeout(timeout, () => done(false));
+    socket.on('connect', () => done(true));
+    socket.on('error', () => done(false));
+  });
+}
+
+async function waitFor(label, port, timeoutMs = 20000) {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    if (await portOpen(port)) return true;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error(`${label} did not start listening on port ${port} within ${timeoutMs}ms`);
+}
+
+function readState() {
+  try {
+    return JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+  } catch {
+    return { pids: {} };
+  }
+}
+
+function writeState(state) {
+  fs.mkdirSync(STACK_DIR, { recursive: true });
+  fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2));
+}
+
+function isAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function killPid(pid) {
+  if (!isAlive(pid)) return false;
+  try {
+    process.kill(pid);
+  } catch {
+    /* already gone */
+  }
+  return true;
+}
+
+function spawnDetached(label, command, args, options = {}) {
+  fs.mkdirSync(LOG_DIR, { recursive: true });
+  const logPath = path.join(LOG_DIR, `${label}.log`);
+  const fd = fs.openSync(logPath, 'a');
+  const child = spawn(command, args, {
+    cwd: REPO_ROOT,
+    detached: true,
+    windowsHide: true,
+    stdio: ['ignore', fd, fd],
+    ...options,
+    env: { ...process.env, ...(options.env || {}) },
+  });
+  child.unref();
+  fs.closeSync(fd);
+  return { pid: child.pid, logPath };
+}
+
+function tailLog(logPath, lines = 12) {
+  try {
+    const text = fs.readFileSync(logPath, 'utf8').trimEnd().split(/\r?\n/);
+    return text.slice(-lines).join('\n');
+  } catch {
+    return '(no log output)';
+  }
+}
+
+// ---------------------------------------------------------------------------
+// PostgreSQL
+// ---------------------------------------------------------------------------
+
+async function ensurePostgres() {
+  if (await portOpen(PG_PORT)) return;
+  log(`PostgreSQL is not listening on ${PG_PORT}; starting it…`);
+  const pgCtl = path.join(PG_BIN, 'pg_ctl.exe');
+  if (!fs.existsSync(pgCtl)) throw new Error(`PostgreSQL binaries not found at ${PG_BIN}. Set TOGETHER_STACK_DIR.`);
+  if (!fs.existsSync(PG_DATA)) throw new Error(`PostgreSQL data directory not found at ${PG_DATA}.`);
+  // Spawn through Node with ignored stdio: pg_ctl otherwise inherits the
+  // caller's handles and never lets the shell return.
+  spawnDetached('pg-ctl', pgCtl, ['-D', PG_DATA, '-l', path.join(STACK_DIR, 'postgres.log'), '-o', `-p ${PG_PORT}`, 'start'], {
+    env: { PATH: `${PG_BIN};${process.env.PATH}` },
+  });
+  try {
+    await waitFor('PostgreSQL', PG_PORT, 30000);
+    log(`PostgreSQL is up on ${PG_PORT}`);
+  } catch (error) {
+    throw new Error(`${error.message}\n${tailLog(path.join(STACK_DIR, 'postgres.log'), 20)}`);
+  }
+}
+
+function applySqlFile(client, filePath) {
+  const sql = fs.readFileSync(filePath, 'utf8');
+  return client.query(sql);
+}
+
+async function resetDatabase() {
+  await ensurePostgres();
+  const client = new pg.Client({ connectionString: ADMIN_DB_URL });
+  await client.connect();
+  try {
+    log('Resetting database (drop + recreate public & auth schemas)…');
+    await client.query('drop schema if exists public cascade; create schema public;');
+    await client.query('drop schema if exists auth cascade;');
+    await applySqlFile(client, path.join(__dirname, 'bootstrap.sql'));
+
+    const migrationsDir = path.join(REPO_ROOT, 'supabase', 'migrations');
+    const migrations = fs
+      .readdirSync(migrationsDir)
+      .filter((name) => name.endsWith('.sql'))
+      .sort();
+    for (const migration of migrations) {
+      await applySqlFile(client, path.join(migrationsDir, migration));
+      log(`applied supabase/migrations/${migration}`);
+    }
+
+    await applySqlFile(client, path.join(__dirname, 'emulator-schema.sql'));
+    await client.query("notify pgrst, 'reload schema'");
+    log('Database ready: bootstrap + migrations + emulator schema applied.');
+  } finally {
+    await client.end();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Services
+// ---------------------------------------------------------------------------
+
+function writePostgrestConfig() {
+  const configPath = path.join(STACK_DIR, 'postgrest.local.conf');
+  const config = [
+    `db-uri = "postgres://authenticator:authenticator@127.0.0.1:${PG_PORT}/${PG_DB}"`,
+    'db-schemas = "public"',
+    'db-anon-role = "anon"',
+    `jwt-secret = "${LOCAL_JWT_SECRET}"`,
+    'server-host = "127.0.0.1"',
+    `server-port = ${POSTGREST_PORT}`,
+    'db-pool = 10',
+    'log-level = "error"',
+    '',
+  ].join('\n');
+  fs.writeFileSync(configPath, config);
+  return configPath;
+}
+
+function stopServices() {
+  const state = readState();
+  let stopped = 0;
+  for (const name of ['proxy', 'auth-emulator', 'postgrest']) {
+    const pid = state.pids?.[name];
+    if (pid && killPid(pid)) {
+      stopped += 1;
+      log(`stopped ${name} (pid ${pid})`);
+    }
+  }
+  writeState({ pids: {} });
+  return stopped;
+}
+
+async function startServices() {
+  const state = readState();
+  const pids = {};
+
+  if (state.pids?.postgrest && isAlive(state.pids.postgrest)) {
+    pids.postgrest = state.pids.postgrest;
+    log(`postgrest already running (pid ${pids.postgrest})`);
+  } else {
+    if (!fs.existsSync(POSTGREST_EXE)) throw new Error(`PostgREST binary not found at ${POSTGREST_EXE}. Set TOGETHER_STACK_DIR.`);
+    const configPath = writePostgrestConfig();
+    const proc = spawnDetached('postgrest', POSTGREST_EXE, [configPath], {
+      env: { PATH: `${PG_BIN};${process.env.PATH}` },
+    });
+    pids.postgrest = proc.pid;
+    try {
+      await waitFor('PostgREST', POSTGREST_PORT, 20000);
+    } catch (error) {
+      throw new Error(`${error.message}\n${tailLog(proc.logPath, 20)}`);
+    }
+    log(`postgrest started (pid ${proc.pid}) on ${POSTGREST_PORT}`);
+  }
+
+  if (state.pids?.['auth-emulator'] && isAlive(state.pids['auth-emulator'])) {
+    pids['auth-emulator'] = state.pids['auth-emulator'];
+    log(`auth emulator already running (pid ${pids['auth-emulator']})`);
+  } else {
+    const proc = spawnDetached('auth-emulator', process.execPath, [path.join(__dirname, 'auth-emulator.mjs')], {
+      env: {
+        AUTH_EMULATOR_PORT: String(AUTH_PORT),
+        DATABASE_URL: ADMIN_DB_URL,
+        JWT_SECRET: LOCAL_JWT_SECRET,
+        SITE_URL,
+      },
+    });
+    pids['auth-emulator'] = proc.pid;
+    try {
+      await waitFor('auth emulator', AUTH_PORT, 15000);
+    } catch (error) {
+      throw new Error(`${error.message}\n${tailLog(proc.logPath, 20)}`);
+    }
+    log(`auth emulator started (pid ${proc.pid}) on ${AUTH_PORT}`);
+  }
+
+  if (state.pids?.proxy && isAlive(state.pids.proxy)) {
+    pids.proxy = state.pids.proxy;
+    log(`gateway proxy already running (pid ${pids.proxy})`);
+  } else {
+    const proc = spawnDetached('proxy', process.execPath, [path.join(__dirname, 'proxy.mjs')], {
+      env: {
+        PROXY_PORT: String(PROXY_PORT),
+        AUTH_EMULATOR_PORT: String(AUTH_PORT),
+        POSTGREST_PORT: String(POSTGREST_PORT),
+      },
+    });
+    pids.proxy = proc.pid;
+    try {
+      await waitFor('gateway proxy', PROXY_PORT, 10000);
+    } catch (error) {
+      throw new Error(`${error.message}\n${tailLog(proc.logPath, 20)}`);
+    }
+    log(`gateway proxy started (pid ${proc.pid}) on ${PROXY_PORT}`);
+  }
+
+  writeState({ pids, updatedAt: new Date().toISOString() });
+}
+
+// ---------------------------------------------------------------------------
+// CLI
+// ---------------------------------------------------------------------------
+
+async function main() {
+  const command = process.argv[2] || 'status';
+
+  if (command === 'up') {
+    const keepData = process.argv.includes('--keep');
+    stopServices();
+    await ensurePostgres();
+    if (!keepData) await resetDatabase();
+    await startServices();
+    log(`ready — Supabase URL for .env: http://127.0.0.1:${PROXY_PORT}`);
+    log(`logs: ${LOG_DIR}`);
+    return;
+  }
+
+  if (command === 'down') {
+    const stopped = stopServices();
+    log(stopped ? `stopped ${stopped} service(s). PostgreSQL was left running.` : 'nothing to stop.');
+    return;
+  }
+
+  if (command === 'reset') {
+    stopServices();
+    await resetDatabase();
+    await startServices();
+    log('reset complete.');
+    return;
+  }
+
+  if (command === 'status') {
+    const checks = [
+      ['PostgreSQL', PG_PORT],
+      ['PostgREST', POSTGREST_PORT],
+      ['auth emulator', AUTH_PORT],
+      ['gateway proxy', PROXY_PORT],
+    ];
+    for (const [label, port] of checks) {
+      log(`${label.padEnd(15)} :${port} ${(await portOpen(port)) ? 'up' : 'down'}`);
+    }
+    return;
+  }
+
+  console.error(`Unknown command "${command}". Use: up | down | reset | status`);
+  process.exitCode = 1;
+}
+
+main().catch((error) => {
+  console.error('[stack] error:', error instanceof Error ? error.message : error);
+  process.exit(1);
+});

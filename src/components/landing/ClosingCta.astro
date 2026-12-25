@@ -1,0 +1,50 @@
+---
+import { ArrowUpRight, LogIn } from 'lucide-react';
+
+interface Props {
+  isAuthed: boolean;
+}
+
+const { isAuthed } = Astro.props;
+const primaryHref = isAuthed ? '/dashboard?new=1' : '/signup';
+---
+
+<section class="pb-24 sm:pb-32">
+  <div class="container-x">
+    <div
+      class="paper-grain relative overflow-hidden rounded-[36px] border border-line bg-surface px-6 py-16 text-center sm:px-12 sm:py-20"
+    >
+      <div
+        aria-hidden
+        class="pointer-events-none absolute inset-x-0 -bottom-40 mx-auto size-[560px] rounded-full bg-[radial-gradient(circle,var(--accent-soft),transparent_65%)] opacity-90"
+      >
+      </div>
+      <div class="relative mx-auto max-w-2xl">
+        <p class="eyebrow">Ready when you are</p>
+        <h2 class="display mt-5 text-[clamp(2.6rem,6vw,4.6rem)] text-ink">
+          Your room is one <em class="italic text-accent">click away.</em>
+        </h2>
+        <p class="mx-auto mt-6 max-w-lg text-[15.5px] leading-relaxed text-ink-2">
+          Create an account, name your room, and share the code or link with the people who belong in it.
+          It takes less than a minute.
+        </p>
+        <div class="mt-9 flex flex-col items-center justify-center gap-3 sm:flex-row">
+          <a
+            href={primaryHref}
+            class="group inline-flex h-13 items-center justify-center gap-2 rounded-full bg-accent px-7 text-[15px] font-medium text-accent-ink shadow-[0_18px_36px_-16px_var(--accent)] transition-all duration-200 hover:bg-accent-strong active:scale-[0.98]"
+          >
+            {isAuthed ? 'Create a new room' : 'Create your first room'}
+            <ArrowUpRight className="size-4.5 transition-transform duration-300 ease-soft group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+          </a>
+          <a
+            href="/join"
+            class="inline-flex h-13 items-center justify-center gap-2 rounded-full border border-line-strong bg-bg/60 px-7 text-[15px] font-medium text-ink backdrop-blur transition-all duration-200 hover:bg-surface active:scale-[0.98]"
+          >
+            <LogIn className="size-4.5 text-ink-2" />
+            I have a code
+          </a>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
