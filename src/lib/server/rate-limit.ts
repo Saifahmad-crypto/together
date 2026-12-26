@@ -34,6 +34,8 @@ export const RATE_LIMITS = {
   fileDownloadPerUser: { limit: 1200, windowSeconds: 3600 },
   /** Room file listing & history: per user. */
   fileListPerUser: { limit: 1200, windowSeconds: 60 },
+  /** Feedback submission: per authenticated user. */
+  feedbackCreatePerUser: { limit: 5, windowSeconds: 3600 },
 } as const;
 
 export interface RateLimitRule {
