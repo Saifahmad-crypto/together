@@ -4,6 +4,7 @@ import { requireUser } from '@/lib/server/auth';
 import { createAdminClient } from '@/lib/server/supabase';
 import { deleteRoom, getRoomDetail, updateRoom } from '@/lib/server/rooms';
 import { updateRoomSchema } from '@/lib/server/validation';
+import { drainDeletionJobs } from '@/lib/server/files';
 import { PUBLIC_SITE_URL } from 'astro:env/client';
 
 export const prerender = false;
@@ -33,6 +34,9 @@ export const DELETE: APIRoute = apiHandler(async (context) => {
   const roomId = context.params.id ?? '';
   const admin = createAdminClient();
   await deleteRoom(admin, user, roomId);
+  // Deleting a room cascades its file rows and enqueues cleanup jobs via a DB
+  // trigger. Try to drain them now; failures stay pending for the worker.
+  await drainDeletionJobs(admin);
   return jsonResponse({ ok: true });
 });
 

@@ -33,6 +33,7 @@ import { ToastProvider, useToast } from '@/components/ui/Toast';
 import { FormBanner } from '@/components/auth/GoogleButton';
 import { ActivityFeed } from './ActivityFeed';
 import { RoleBadge } from './RoomCard';
+import { SharedFilesSection } from '@/components/files/SharedFilesSection';
 import { ApiRequestError, apiFetch, errorMessage } from '@/lib/api-client';
 import { setFlash } from '@/lib/flash';
 import { formatCodeForDisplay, formatDate, relativeTime, timeUntil } from '@/lib/format';
@@ -120,11 +121,12 @@ function EditRoomDialog({
   room: RoomDetail;
   open: boolean;
   onClose: () => void;
-  onSaved: (patch: { name: string; description: string | null }) => void;
+  onSaved: (patch: { name: string; description: string | null; storageQuotaBytes: number | null }) => void;
 }) {
   const [name, setName] = useState(room.name);
   const [description, setDescription] = useState(room.description ?? '');
-  const [fieldErrors, setFieldErrors] = useState<{ name?: string; description?: string }>({});
+  const [quotaMb, setQuotaMb] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<{ name?: string; description?: string; quota?: string }>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -132,28 +134,52 @@ function EditRoomDialog({
     if (!open) return;
     setName(room.name);
     setDescription(room.description ?? '');
+    setQuotaMb(
+      room.storageQuotaBytes
+        ? String(Math.round((room.storageQuotaBytes / (1024 * 1024)) * 100) / 100)
+        : '',
+    );
     setFieldErrors({});
     setFormError(null);
     setLoading(false);
-  }, [open, room.name, room.description]);
+  }, [open, room.name, room.description, room.storageQuotaBytes]);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setFormError(null);
-    const errors: { name?: string; description?: string } = {};
+    const errors: { name?: string; description?: string; quota?: string } = {};
     if (!name.trim()) errors.name = 'Give your room a name.';
     else if (name.trim().length > 80) errors.name = 'Room names can be up to 80 characters.';
     if (description.trim().length > 280) errors.description = 'Descriptions can be up to 280 characters.';
+    let storageQuotaBytes: number | null = null;
+    if (quotaMb.trim() !== '') {
+      const mb = Number(quotaMb);
+      if (!Number.isFinite(mb) || mb <= 0) {
+        errors.quota = 'Enter a quota in megabytes greater than zero, or leave it empty for the default.';
+      } else {
+        storageQuotaBytes = Math.round(mb * 1024 * 1024);
+        if (storageQuotaBytes < 1) errors.quota = 'That quota is too small.';
+      }
+    }
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) return;
 
     setLoading(true);
     try {
-      const saved = await apiFetch<{ id: string; name: string; description: string | null }>(`/api/rooms/${room.id}`, {
+      const saved = await apiFetch<{
+        id: string;
+        name: string;
+        description: string | null;
+        storageQuotaBytes: number | null;
+      }>(`/api/rooms/${room.id}`, {
         method: 'PATCH',
-        body: { name: name.trim(), description: description.trim() || null },
+        body: { name: name.trim(), description: description.trim() || null, storageQuotaBytes },
       });
-      onSaved({ name: saved.name, description: saved.description });
+      onSaved({
+        name: saved.name,
+        description: saved.description,
+        storageQuotaBytes: saved.storageQuotaBytes ?? null,
+      });
       setLoading(false);
     } catch (error) {
       setFormError(errorMessage(error, 'We couldn’t save your changes. Please try again.'));
@@ -178,6 +204,25 @@ function EditRoomDialog({
         </Field>
         <Field label="Description" htmlFor="edit-room-description" optional error={fieldErrors.description}>
           <Textarea id="edit-room-description" value={description} onChange={(event) => setDescription(event.target.value)} rows={3} invalid={Boolean(fieldErrors.description)} />
+        </Field>
+        <Field
+          label="Room storage quota (MB)"
+          htmlFor="edit-room-quota"
+          optional
+          error={fieldErrors.quota}
+          hint="Shared Files limit for this room, in megabytes. Leave empty to use the server default. Lowering it below current usage blocks new uploads but keeps existing files."
+        >
+          <Input
+            id="edit-room-quota"
+            type="number"
+            inputMode="decimal"
+            min="0.01"
+            step="any"
+            placeholder="Server default"
+            value={quotaMb}
+            onChange={(event) => setQuotaMb(event.target.value)}
+            invalid={Boolean(fieldErrors.quota)}
+          />
         </Field>
         <div className="mt-2 flex flex-col-reverse gap-2.5 sm:flex-row sm:justify-end">
           <Button variant="ghost" onClick={onClose} disabled={loading}>
@@ -776,6 +821,9 @@ function RoomDetailInner({ roomId, justCreated, justJoined }: { roomId: string; 
       <div className="grid gap-5 lg:grid-cols-[1.55fr_1fr] lg:items-start">
         {/* ---------------- Left column ---------------- */}
         <div className="flex min-w-0 flex-col gap-5">
+          {/* Shared Files */}
+          <SharedFilesSection roomId={detail.id} onFilesChanged={() => void load('retry')} />
+
           {detail.isOwner ? (
             <section aria-labelledby="invite-heading" className="card-surface animate-rise p-5 [animation-delay:60ms] sm:p-6">
               <div className="flex flex-wrap items-start justify-between gap-3">
@@ -986,7 +1034,17 @@ function RoomDetailInner({ roomId, justCreated, justJoined }: { roomId: string; 
             open={editOpen}
             onClose={() => setEditOpen(false)}
             onSaved={(patch) => {
-              setDetail((current) => (current ? { ...current, name: patch.name, description: patch.description, updatedAt: new Date().toISOString() } : current));
+              setDetail((current) =>
+                current
+                  ? {
+                      ...current,
+                      name: patch.name,
+                      description: patch.description,
+                      storageQuotaBytes: patch.storageQuotaBytes,
+                      updatedAt: new Date().toISOString(),
+                    }
+                  : current,
+              );
               setEditOpen(false);
               toast({ tone: 'success', title: 'Room updated', description: 'Your changes are live for every member.' });
             }}

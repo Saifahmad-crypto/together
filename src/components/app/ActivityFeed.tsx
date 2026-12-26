@@ -1,6 +1,7 @@
-import { Ban, DoorOpen, Link2, LogOut, UserPlus, type LucideIcon } from 'lucide-react';
+import { Ban, DoorOpen, FileUp, Link2, LogOut, Trash2, UserPlus, type LucideIcon } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { relativeTime } from '@/lib/format';
+import { formatBytes } from '@/lib/files/shared';
 import type { ActivityItem, ActivityType } from '@/lib/types';
 
 interface ActivityMeta {
@@ -46,6 +47,23 @@ const META: Record<ActivityType, ActivityMeta> = {
     phrase: (item) => {
       const label = typeof item.detail?.label === 'string' && item.detail.label.trim() ? ` “${item.detail.label.trim()}”` : '';
       return `revoked an invitation link${label}`;
+    },
+  },
+  file_uploaded: {
+    icon: FileUp,
+    tone: 'good',
+    phrase: (item) => {
+      const name = typeof item.detail?.name === 'string' && item.detail.name ? item.detail.name : 'a file';
+      const size = typeof item.detail?.sizeBytes === 'number' || typeof item.detail?.sizeBytes === 'string' ? Number(item.detail.sizeBytes) : 0;
+      return `uploaded ${name}${size > 0 ? ` (${formatBytes(size)})` : ''}`;
+    },
+  },
+  file_deleted: {
+    icon: Trash2,
+    tone: 'warn',
+    phrase: (item) => {
+      const name = typeof item.detail?.name === 'string' && item.detail.name ? item.detail.name : 'a file';
+      return `deleted ${name}`;
     },
   },
 };

@@ -48,6 +48,8 @@ The migrations are plain SQL and run in order:
 | --- | --- |
 | `supabase/migrations/20261225000100_schema.sql` | Tables (`profiles`, `rooms`, `room_members`, `room_invitations`, `room_activity`, `rate_limits`), constraints, indexes, triggers, profile-creation trigger on `auth.users`, and the `consume_rate_limit`, `claim_room_invitation`, `release_room_invitation_use` functions. |
 | `supabase/migrations/20261225000200_rls.sql` | Row Level Security policies, least-privilege grants for `anon` / `authenticated` / `service_role`, and `execute` revokes on privileged functions. |
+| `supabase/migrations/20261226000100_phase2_files_schema.sql` | Phase 2 tables (`files`, `upload_sessions`, `file_downloads`, `file_deletion_jobs`), foreign keys, check constraints, indexes, quota override columns (`profiles.storage_quota_bytes`, `rooms.storage_quota_bytes`), the `files` AFTER DELETE cleanup-job trigger, and the `service_role`-only RPCs `reserve_upload`, `complete_upload_record`, `get_storage_usage`, `expire_files`, `abort_expired_upload_sessions`. No binary data is stored in Postgres. |
+| `supabase/migrations/20261226000200_phase2_rls.sql` | Phase 2 Row Level Security: forced RLS on the four file tables, read-only membership-scoped grants for `authenticated`, no access to `file_deletion_jobs`, and function `execute` revokes so the RPCs are callable only by `service_role`. |
 
 ### Option A — Supabase CLI (recommended)
 
@@ -59,9 +61,9 @@ supabase db push          # applies everything in supabase/migrations in filenam
 
 ### Option B — SQL editor
 
-Open **SQL Editor** in the dashboard, paste the full contents of `20261225000100_schema.sql`, run it, then do the same with `20261225000200_rls.sql`.
+Open **SQL Editor** in the dashboard, paste the full contents of each file in this order and run it: `20261225000100_schema.sql`, `20261225000200_rls.sql`, `20261226000100_phase2_files_schema.sql`, `20261226000200_phase2_rls.sql`.
 
-> Both files are plain forward migrations (they use `create table` / `create index` / `create trigger`, not `if not exists`) and there are no down migrations. Run each one **once, in order, on a fresh project**; running the same file twice will fail with "already exists". To re-apply locally on the bundled test stack, use `node scripts/dev-stack/stack.mjs reset`, which drops and recreates the schemas first. With the Supabase CLI, `supabase db push` records applied migrations and won't re-run them; to change the schema later, add a new dated migration file.
+> All four files are plain forward migrations (they use `create table` / `create index` / `create trigger`, not `if not exists`) and there are no down migrations. Run each one **once, in order, on a fresh project**; running the same file twice will fail with "already exists". To re-apply locally on the bundled test stack, use `node scripts/dev-stack/stack.mjs reset`, which drops and recreates the schemas first. With the Supabase CLI, `supabase db push` records applied migrations and won't re-run them; to change the schema later, add a new dated migration file.
 
 ### Verify
 
@@ -73,7 +75,7 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/rls_test.sql
 
 It runs inside a transaction that is rolled back, so it leaves no data behind, and prints `ALL RLS & INTEGRITY TESTS PASSED` when every assertion holds. (Against the local test stack, `npm run test:db` does the same.)
 
-> Phase 1 intentionally creates no tables, buckets or policies for files, chat or messages. Future phases must ship their own migrations, authorization and RLS tests.
+> The Phase 2 migration creates the file tables, policies and RPCs. Realtime chat, messaging and presence are intentionally not part of Phase 2; future phases must ship their own migrations, authorization and RLS tests.
 
 ---
 
@@ -159,7 +161,135 @@ How it works in the app: the "Continue with Google" button calls `supabase.auth.
 
 ---
 
-## 4. Run locally
+## 4. Configure Cloudflare R2 (Phase 2 file storage)
+
+TOGETHER stores file bytes only in a **private Cloudflare R2 bucket**, reached through the S3-compatible API from server code. Postgres stores file metadata and history only (never binary data). The browser uploads/downloads directly to/from R2 using short-lived presigned URLs, so the bucket must allow your app origins via CORS.
+
+### 4.1 Create the private bucket
+
+1. Sign in to the [Cloudflare dashboard](https://dash.cloudflare.com/) and open **R2 Object Storage**.
+2. **Create bucket** - e.g. `together-files` (this becomes `R2_BUCKET`). Choose a location hint close to your users.
+3. Keep **Public access disabled**. Do **not** enable the `r2.dev` public subdomain or attach a public custom domain for this bucket. TOGETHER never exposes permanent object URLs; everyone downloads through the server-issued, short-lived presigned URLs.
+4. Note your **Account ID** (R2 overview / dashboard URL) - this becomes `R2_ACCOUNT_ID`.
+
+### 4.2 Create a scoped API token
+
+1. In R2, open **Manage R2 API Tokens -> Create API token**.
+2. Permission: **Object Read & Write**. Limit the token to the `together-files` bucket (do not grant access to all buckets), and set a TTL/rotation policy that suits you.
+3. Save the **Access Key ID** -> `R2_ACCESS_KEY_ID`, **Secret Access Key** -> `R2_SECRET_ACCESS_KEY`, and the Account ID -> `R2_ACCOUNT_ID`.
+4. Leave `R2_ENDPOINT` empty and `R2_FORCE_PATH_STYLE=false` for Cloudflare (the server derives `https://<account-id>.r2.cloudflarestorage.com` and uses `R2_REGION=auto`).
+
+These values are server-only secrets (`astro:env/server`, `access: 'secret'`). They are never sent to the browser.
+
+### 4.3 Bucket CORS policy
+
+The upload engine uses `XMLHttpRequest` to `PUT` straight to presigned URLs and reads the response `ETag` to report completed parts; previews load media via `GET`. In the bucket's **Settings -> CORS Policy**, add a policy like this (replace the origins with every origin that serves the app - local, preview and production):
+
+```json
+[
+  {
+    "AllowedOrigins": [
+      "http://localhost:4321",
+      "https://your-domain.example"
+    ],
+    "AllowedMethods": ["GET", "HEAD", "PUT"],
+    "AllowedHeaders": ["Content-Type", "Range"],
+    "ExposeHeaders": ["ETag", "Content-Length", "Content-Range", "Content-Disposition"],
+    "MaxAgeSeconds": 3600
+  }
+]
+```
+
+Notes:
+
+- `ETag` **must** be exposed, otherwise the browser cannot read the ETag of each uploaded part and multipart completion cannot be reported.
+- `Content-Type` must be allowed for single-shot uploads (the browser sends the file's MIME type; the presigned URL is signed with that same `Content-Type`).
+- Vercel preview deployments have changing origins; either add a wildcard pattern for your preview domain or restrict file actions to stable origins.
+- Signed query parameters do not need to be listed in `AllowedHeaders`.
+
+### 4.4 Lifecycle rule (backstop for abandoned multipart uploads)
+
+TOGETHER's maintenance pass aborts abandoned multipart uploads itself (see 4.6), but add a bucket lifecycle rule as a safety net in case the scheduler stops:
+
+- R2 bucket -> **Settings -> Object Lifecycle Rules -> Add rule**.
+- Scope: the whole bucket.
+- Action: **Abort incomplete multipart uploads** after **1 day**.
+
+Do not add a lifecycle rule that deletes completed objects; file expiry is managed by the app (files are flagged expired and removed through `file_deletion_jobs`, so Postgres and R2 stay consistent). If you want a hard bucket-level backstop for very old objects, choose a window longer than `FILES_DEFAULT_EXPIRY_DAYS` plus your maintenance interval and accept that it may leave metadata rows behind to be reconciled.
+
+### 4.5 Environment variables
+
+Add these to `.env` (local) or Vercel Project Settings (production):
+
+```ini
+R2_ACCOUNT_ID=<cloudflare account id>
+R2_ACCESS_KEY_ID=<R2 API token access key id>
+R2_SECRET_ACCESS_KEY=<R2 API token secret>
+R2_BUCKET=together-files
+R2_ENDPOINT=
+R2_REGION=auto
+R2_FORCE_PATH_STYLE=false
+
+# Optional tuning (defaults shown)
+FILES_MAX_FILE_SIZE_BYTES=104857600
+FILES_MULTIPART_THRESHOLD_BYTES=8388608
+FILES_MULTIPART_PART_SIZE_BYTES=8388608
+FILES_ACCOUNT_QUOTA_BYTES=1073741824
+FILES_ROOM_QUOTA_BYTES=536870912
+FILES_UPLOAD_URL_TTL_SECONDS=900
+FILES_DOWNLOAD_URL_TTL_SECONDS=120
+FILES_PREVIEW_URL_TTL_SECONDS=300
+FILES_SESSION_TTL_HOURS=24
+FILES_DEFAULT_EXPIRY_DAYS=30
+
+MAINTENANCE_SECRET=<long random secret, >= 16 chars>
+```
+
+- **Upload configuration:** `FILES_MAX_FILE_SIZE_BYTES` caps one file; `FILES_MULTIPART_THRESHOLD_BYTES` switches files to multipart; `FILES_MULTIPART_PART_SIZE_BYTES` sets the part size (clamped to at least 5 MiB, as S3/R2 require for every part except the last). `FILES_SESSION_TTL_HOURS` controls how long an unfinished upload can be resumed. URL TTLs are clamped server-side (upload 30-3600 s, download/preview 15-900 s).
+- **Quota configuration:** `FILES_ACCOUNT_QUOTA_BYTES` and `FILES_ROOM_QUOTA_BYTES` are the defaults. A room **owner** can override the room quota per room in **Edit room -> Storage quota (MB)** (leaving it empty resets to the server default). A per-account override can be set by an administrator:
+  ```sql
+  update public.profiles set storage_quota_bytes = 2147483648 where id = '<user uuid>';
+  ```
+  In-progress upload reservations count against quota until completed, cancelled or reaped.
+- **Expiry:** `FILES_DEFAULT_EXPIRY_DAYS` sets each new file's `expires_at` (0 = no expiry). Expired files are hidden immediately and return `410 FILE_EXPIRED`; the maintenance pass removes them from storage. Per-file expiry can also be adjusted in SQL for testing or custom retention.
+- If the R2 variables are missing, file routes return `503 STORAGE_UNAVAILABLE`; the rest of the app keeps working.
+
+### 4.6 Schedule the maintenance pass
+
+`GET|POST /api/maintenance/process` requires `Authorization: Bearer <MAINTENANCE_SECRET>` (or `x-maintenance-secret`). Each call:
+
+1. expires files past `expires_at` (enqueues deletion jobs),
+2. aborts upload sessions past their expiry (aborts R2 multipart uploads and removes unfinished rows),
+3. reconciles `deletion_pending` files that have no active deletion job,
+4. re-queues stale `processing` deletion jobs (claimed > 10 minutes ago),
+5. processes due `file_deletion_jobs` (deletes R2 objects, marks rows `deleted`, retries with attempts/`run_after`).
+
+It returns a JSON summary `{ expiredFiles, abandonedUploads, requeuedJobs, reconciledFiles, jobs: { done, pending, failed, skipped }, finishedAt }` and is idempotent. If `MAINTENANCE_SECRET` is empty or shorter than 16 characters the endpoint returns `503 MAINTENANCE_UNAUTHORIZED`.
+
+**Vercel Cron:** add a `vercel.json` at the repo root and a `CRON_SECRET` environment variable equal to `MAINTENANCE_SECRET` (Vercel sends `Authorization: Bearer $CRON_SECRET` automatically):
+
+```json
+{
+  "crons": [{ "path": "/api/maintenance/process", "schedule": "0 * * * *" }]
+}
+```
+
+Any external scheduler can call the endpoint with the same bearer token. The endpoint takes the maintenance secret; normal user session cookies are not accepted. It is not reachable without the secret.
+
+### 4.7 Verify locally
+
+Run:
+
+```bash
+npm run test:db   # includes Phase 2 RLS + RPC + cascade + cleanup-job assertions
+npx playwright test tests/e2e/files.spec.ts
+```
+
+The end-to-end suite drives the real AWS SDK against a local S3-compatible emulator (not R2) with the same code path, presigned URLs and bucket layout. Before relying on real R2 in production, do the smoke test in 6.1.
+
+---
+
+## 5. Run locally
 
 ```bash
 npm install
@@ -177,7 +307,7 @@ npm run build     # production build → .vercel/output
 
 ---
 
-## 5. Deploy to Vercel
+## 6. Deploy to Vercel
 
 TOGETHER uses `@astrojs/vercel` with `output: 'server'`, so every page and API route runs on demand on Vercel's Node.js runtime (Fluid compute / serverless functions).
 
@@ -191,11 +321,16 @@ TOGETHER uses `@astrojs/vercel` with `output: 'server'`, so every page and API r
    - `PUBLIC_SITE_URL` = `https://<your-domain>` (leave unset on previews so invitation links use the preview origin)
    - `SUPABASE_SERVICE_ROLE_KEY` (mark as sensitive)
    - `INVITE_TOKEN_SECRET` (mark as sensitive; keep it identical across environments if invitation links should survive a redeploy — they always survive restarts as long as the secret is unchanged)
+   - `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` (mark as sensitive; leave `R2_ENDPOINT` empty and `R2_FORCE_PATH_STYLE=false` for Cloudflare R2)
+   - `MAINTENANCE_SECRET` (mark as sensitive) and, if you use Vercel Cron, `CRON_SECRET` with the same value
+   - Optional: `FILES_*` limits/quota/TTL overrides (see 4.5) and `FILES_DEFAULT_EXPIRY_DAYS`
 3. Back in Supabase: add `https://<your-domain>/auth/callback` to **Authentication → URL Configuration → Redirect URLs** and update the **Site URL** to `https://<your-domain>` (this also updates the `{{ .SiteURL }}` used in email templates). Add the production origin to the Google OAuth client's **Authorised JavaScript origins**.
-4. Deploy. `maxDuration` is set to 15 seconds in `astro.config.mjs`; every route finishes well within that.
-5. Set `PUBLIC_SITE_URL` correctly before sharing invitations — links are derived from it at read time by the owner's browser session (the server returns fully-formed URLs built from `PUBLIC_SITE_URL` or the request origin).
+4. Back in Cloudflare R2: add the production origin to the bucket's **CORS policy** (`AllowedOrigins`, see 4.3), and confirm the lifecycle rule from 4.4 is active.
+5. Deploy. `maxDuration` is set to 15 seconds in `astro.config.mjs`. Ordinary API routes finish well within that; multipart uploads happen directly between the browser and R2 so large files do not run through the function. ZIP downloads stream through a function and are bounded by `maxDuration` and the 100-file limit - for very large archives raise `maxDuration` (plan permitting) or download files individually. Live Vercel timeout/size behaviour for very large ZIPs has not been exercised in this environment.
+6. If you use Vercel Cron, add the `vercel.json` from 4.6 (or configure an external scheduler to call `/api/maintenance/process` with `Authorization: Bearer <MAINTENANCE_SECRET>`). Verify one scheduled run succeeds in the Vercel logs.
+7. Set `PUBLIC_SITE_URL` correctly before sharing invitations — links are derived from it at read time by the owner's browser session (the server returns fully-formed URLs built from `PUBLIC_SITE_URL` or the request origin).
 
-### Post-deploy smoke test
+### 6.1 Post-deploy smoke test
 
 On the deployed URL:
 
@@ -205,10 +340,19 @@ On the deployed URL:
 4. Settings → change display name and theme → reload → still applied.
 5. Forgot password → reset link → new password works, old one doesn't.
 6. Sign out of all devices → another browser's session is rejected on its next request.
+7. **Files against real R2:**
+   - In the room, upload a small file with the picker and a second file by drag-and-drop. Both appear in Shared Files and show progress while uploading.
+   - Upload a file larger than `FILES_MULTIPART_THRESHOLD_BYTES` (e.g. 20 MiB). Confirm it completes and downloads byte-identical.
+   - Start a large upload, interrupt the network (browser devtools offline) until the row shows an interruption, restore the network, reload the page, and use **Active uploads → Continue** by re-selecting the same file. Confirm it resumes and completes.
+   - Preview an image, a PDF, an audio file, a video and a text file; upload an `.html` file and confirm it is only offered as a download (never rendered).
+   - Download one file and a multi-file ZIP from a second browser signed in as another member, then close the uploader's browser and download again - it must still work.
+   - Delete a file as its uploader and as the room owner; confirm the object is gone from the R2 bucket (list `rooms/<roomId>/` in the dashboard) and a `file_deletion_jobs` row is `done` in Postgres.
+   - Call `GET /api/maintenance/process` with the bearer secret from a terminal/Vercel Cron and confirm `{ "expiredFiles": ..., "jobs": { "failed": 0, ... } }`. Set a file's `expires_at` in the past in SQL and confirm the next pass removes it from the bucket and marks it `deleted`.
+   - Confirm `GET /api/files/<id>/download` from a non-member account returns `404`, and that a non-member cannot see the Shared Files section.
 
 ---
 
-## 6. Troubleshooting
+## 7. Troubleshooting
 
 | Symptom | Likely cause / fix |
 | --- | --- |
@@ -221,3 +365,11 @@ On the deployed URL:
 | 500 from API routes mentioning `SUPABASE_SERVICE_ROLE_KEY` | The service-role key is missing/misnamed in that environment. |
 | `astro check` complains about `INVITE_TOKEN_SECRET` length | The secret must be at least 32 characters. |
 | Someone rotated `INVITE_TOKEN_SECRET` | Existing invitation links stop working (by design). Room codes and membership keep working; create new links. |
+| File uploads fail with `503 STORAGE_UNAVAILABLE` | R2 credentials are missing in that environment: set `R2_ACCOUNT_ID` (or `R2_ENDPOINT`), `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and `R2_BUCKET`. |
+| Browser upload fails immediately with a CORS/network error | Add the app origin to the R2 bucket CORS policy with `PUT` in `AllowedMethods`, `Content-Type` in `AllowedHeaders` and `ETag` in `ExposeHeaders` (see 4.3). |
+| Multipart upload gets stuck at "completing" or parts are reported missing | The browser could not read part ETags - expose `ETag` in the R2 CORS policy. Parts are verified against `ListParts` server-side, so a hidden ETag makes every report fail. |
+| `SignatureDoesNotMatch` from R2 | Check `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY`, leave `R2_REGION=auto`, and make sure `R2_ENDPOINT` is empty when using `R2_ACCOUNT_ID`. |
+| Uploads rejected with `413 QUOTA_EXCEEDED` | The room or account quota is full. Delete files, ask the owner to raise the room quota in Edit room, or raise `FILES_ROOM_QUOTA_BYTES` / `FILES_ACCOUNT_QUOTA_BYTES` (or a profile's `storage_quota_bytes`). |
+| Deleted files still appear in the R2 bucket | Check `public.file_deletion_jobs` for `pending`/`failed` rows and call `/api/maintenance/process` with the maintenance secret. R2 outages or a wrong bucket name leave jobs pending for retry. |
+| Maintenance endpoint returns `401 MAINTENANCE_UNAUTHORIZED` or `503` | Send `Authorization: Bearer <MAINTENANCE_SECRET>` (or `x-maintenance-secret`). If it returns 503, `MAINTENANCE_SECRET` is empty or shorter than 16 characters. For Vercel Cron, set `CRON_SECRET` to the same value. |
+| Expired files or abandoned uploads are never cleaned up | No scheduler is calling `/api/maintenance/process`. Add the Vercel Cron / external scheduler from 4.6 and confirm it uses the maintenance secret. |

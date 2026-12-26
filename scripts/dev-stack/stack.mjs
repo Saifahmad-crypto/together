@@ -41,6 +41,11 @@ const POSTGREST_EXE = path.join(STACK_DIR, 'bin', 'postgrest', 'postgrest.exe');
 const POSTGREST_PORT = Number(process.env.POSTGREST_PORT || 54323);
 const AUTH_PORT = Number(process.env.AUTH_EMULATOR_PORT || 54324);
 const PROXY_PORT = Number(process.env.PROXY_PORT || 54321);
+// Local S3-compatible storage emulator (s3rver wrapper). NOT Cloudflare R2 —
+// it only exists so the real AWS SDK + presigned URLs can be exercised locally.
+const S3_PORT = Number(process.env.S3_EMULATOR_PORT || 19000);
+const S3_INTERNAL_PORT = Number(process.env.S3_EMULATOR_INTERNAL_PORT || 19001);
+const S3_DATA_DIR = path.join(STACK_DIR, 's3-data');
 const STATE_FILE = path.join(STACK_DIR, 'stack.json');
 const LOG_DIR = path.join(STACK_DIR, 'logs');
 
@@ -230,7 +235,7 @@ function writePostgrestConfig() {
 function stopServices() {
   const state = readState();
   let stopped = 0;
-  for (const name of ['proxy', 'auth-emulator', 'postgrest']) {
+  for (const name of ['proxy', 'auth-emulator', 'postgrest', 's3-emulator']) {
     const pid = state.pids?.[name];
     if (pid && killPid(pid)) {
       stopped += 1;
@@ -284,6 +289,30 @@ async function startServices() {
     log(`auth emulator started (pid ${proc.pid}) on ${AUTH_PORT}`);
   }
 
+  if (state.pids?.['s3-emulator'] && isAlive(state.pids['s3-emulator'])) {
+    pids['s3-emulator'] = state.pids['s3-emulator'];
+    log(`s3 emulator already running (pid ${pids['s3-emulator']})`);
+  } else {
+    const proc = spawnDetached('s3-emulator', process.execPath, [path.join(__dirname, 's3-emulator.mjs')], {
+      env: {
+        TOGETHER_STACK_DIR: STACK_DIR,
+        S3_EMULATOR_PORT: String(S3_PORT),
+        S3_EMULATOR_INTERNAL_PORT: String(S3_INTERNAL_PORT),
+        S3_EMULATOR_DATA_DIR: S3_DATA_DIR,
+        R2_BUCKET: envFileValue('R2_BUCKET', 'together-files'),
+        R2_ACCESS_KEY_ID: envFileValue('R2_ACCESS_KEY_ID', 'together-local-s3'),
+        R2_SECRET_ACCESS_KEY: envFileValue('R2_SECRET_ACCESS_KEY', 'together-local-s3-secret'),
+      },
+    });
+    pids['s3-emulator'] = proc.pid;
+    try {
+      await waitFor('s3 emulator', S3_PORT, 15000);
+    } catch (error) {
+      throw new Error(`${error.message}\n${tailLog(proc.logPath, 20)}`);
+    }
+    log(`s3 emulator started (pid ${proc.pid}) on ${S3_PORT}`);
+  }
+
   if (state.pids?.proxy && isAlive(state.pids.proxy)) {
     pids.proxy = state.pids.proxy;
     log(`gateway proxy already running (pid ${pids.proxy})`);
@@ -318,7 +347,11 @@ async function main() {
     const keepData = process.argv.includes('--keep');
     stopServices();
     await ensurePostgres();
-    if (!keepData) await resetDatabase();
+    if (!keepData) {
+      await resetDatabase();
+      fs.rmSync(S3_DATA_DIR, { recursive: true, force: true });
+      log('cleared local S3 emulator data');
+    }
     await startServices();
     log(`ready — Supabase URL for .env: http://127.0.0.1:${PROXY_PORT}`);
     log(`logs: ${LOG_DIR}`);
@@ -334,6 +367,7 @@ async function main() {
   if (command === 'reset') {
     stopServices();
     await resetDatabase();
+    fs.rmSync(S3_DATA_DIR, { recursive: true, force: true });
     await startServices();
     log('reset complete.');
     return;
@@ -345,6 +379,7 @@ async function main() {
       ['PostgREST', POSTGREST_PORT],
       ['auth emulator', AUTH_PORT],
       ['gateway proxy', PROXY_PORT],
+      ['s3 emulator', S3_PORT],
     ];
     for (const [label, port] of checks) {
       log(`${label.padEnd(15)} :${port} ${(await portOpen(port)) ? 'up' : 'down'}`);

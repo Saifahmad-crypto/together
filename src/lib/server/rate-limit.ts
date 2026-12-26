@@ -24,6 +24,16 @@ export const RATE_LIMITS = {
   inviteCreatePerUser: { limit: 60, windowSeconds: 3600 },
   /** Password changes: per user. */
   passwordChangePerUser: { limit: 10, windowSeconds: 900 },
+  /** File upload authorizations: per user (each uploaded file uses one). */
+  fileInitPerUser: { limit: 240, windowSeconds: 3600 },
+  /** Part URL refreshes / part completion reports / upload state polls. */
+  fileUploadPollPerUser: { limit: 2400, windowSeconds: 3600 },
+  /** File deletions and upload aborts: per user. */
+  fileDeletePerUser: { limit: 240, windowSeconds: 3600 },
+  /** Preview & download ticket issuance: per user. */
+  fileDownloadPerUser: { limit: 1200, windowSeconds: 3600 },
+  /** Room file listing & history: per user. */
+  fileListPerUser: { limit: 1200, windowSeconds: 60 },
 } as const;
 
 export interface RateLimitRule {

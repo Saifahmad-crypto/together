@@ -34,6 +34,32 @@ export default defineConfig({
       // Key for deriving reproducible invitation tokens. Must be stable and at
       // least 32 characters. Rotating it invalidates all existing invite links.
       INVITE_TOKEN_SECRET: envField.string({ context: 'server', access: 'secret', min: 32 }),
+
+      // ----- Phase 2: Cloudflare R2 (S3-compatible) file storage -----
+      // Server-only. Credentials are never exposed to the browser. Set
+      // R2_ACCOUNT_ID for Cloudflare, or R2_ENDPOINT for an S3-compatible
+      // endpoint (the local test stack uses http://127.0.0.1:19000).
+      R2_ACCOUNT_ID: envField.string({ context: 'server', access: 'secret', optional: true, default: '' }),
+      R2_ACCESS_KEY_ID: envField.string({ context: 'server', access: 'secret', optional: true, default: '' }),
+      R2_SECRET_ACCESS_KEY: envField.string({ context: 'server', access: 'secret', optional: true, default: '' }),
+      R2_BUCKET: envField.string({ context: 'server', access: 'secret', optional: true, default: 'together-files' }),
+      R2_ENDPOINT: envField.string({ context: 'server', access: 'secret', optional: true, default: '' }),
+      R2_REGION: envField.string({ context: 'server', access: 'secret', optional: true, default: 'auto' }),
+      R2_FORCE_PATH_STYLE: envField.string({ context: 'server', access: 'secret', optional: true, default: 'false' }),
+
+      // ----- Phase 2: file engine quotas, limits & URL lifetimes -----
+      FILES_MAX_FILE_SIZE_BYTES: envField.string({ context: 'server', access: 'secret', optional: true, default: '104857600' }),
+      FILES_MULTIPART_THRESHOLD_BYTES: envField.string({ context: 'server', access: 'secret', optional: true, default: '8388608' }),
+      FILES_MULTIPART_PART_SIZE_BYTES: envField.string({ context: 'server', access: 'secret', optional: true, default: '8388608' }),
+      FILES_ACCOUNT_QUOTA_BYTES: envField.string({ context: 'server', access: 'secret', optional: true, default: '1073741824' }),
+      FILES_ROOM_QUOTA_BYTES: envField.string({ context: 'server', access: 'secret', optional: true, default: '536870912' }),
+      FILES_UPLOAD_URL_TTL_SECONDS: envField.string({ context: 'server', access: 'secret', optional: true, default: '900' }),
+      FILES_DOWNLOAD_URL_TTL_SECONDS: envField.string({ context: 'server', access: 'secret', optional: true, default: '120' }),
+      FILES_PREVIEW_URL_TTL_SECONDS: envField.string({ context: 'server', access: 'secret', optional: true, default: '300' }),
+      FILES_SESSION_TTL_HOURS: envField.string({ context: 'server', access: 'secret', optional: true, default: '24' }),
+      FILES_DEFAULT_EXPIRY_DAYS: envField.string({ context: 'server', access: 'secret', optional: true, default: '30' }),
+      // Shared secret for the maintenance endpoint (Vercel Cron / scheduler).
+      MAINTENANCE_SECRET: envField.string({ context: 'server', access: 'secret', optional: true, default: '' }),
     },
   },
 });

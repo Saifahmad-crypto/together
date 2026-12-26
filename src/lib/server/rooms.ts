@@ -40,7 +40,7 @@ const INVITE_INVALID_MESSAGE =
 const DEFAULT_ROOM_LINK_HOURS = 168; // 7 days
 
 const ROOM_COLUMNS =
-  'id, code, name, description, owner_id, is_private, created_at, updated_at, owner:profiles!rooms_owner_id_fkey (id, display_name, avatar_url, avatar_color)';
+  'id, code, name, description, owner_id, is_private, storage_quota_bytes, created_at, updated_at, owner:profiles!rooms_owner_id_fkey (id, display_name, avatar_url, avatar_color)';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -58,6 +58,7 @@ interface RoomRow {
   description: string | null;
   owner_id: string;
   is_private: boolean;
+  storage_quota_bytes?: number | string | null;
   created_at: string;
   updated_at: string;
   owner: ProfileEmbed;
@@ -438,6 +439,7 @@ export async function getRoomDetail(
     isOwner: membership.role === 'owner',
     owner: mapProfileSummary(room.owner),
     memberCount: members.length,
+    storageQuotaBytes: room.storage_quota_bytes === null || room.storage_quota_bytes === undefined ? null : Number(room.storage_quota_bytes),
     createdAt: room.created_at,
     updatedAt: room.updated_at,
     joinedAt: membership.joined_at,
@@ -575,8 +577,8 @@ export async function updateRoom(
   admin: SupabaseClient,
   user: User,
   roomId: string,
-  input: { name?: string; description?: string | null },
-): Promise<{ id: string; name: string; description: string | null }> {
+  input: { name?: string; description?: string | null; storageQuotaBytes?: number | null },
+): Promise<{ id: string; name: string; description: string | null; storageQuotaBytes?: number | null }> {
   const room = await findRoomById(admin, roomId);
   if (!room) throw new ApiError(404, 'ROOM_NOT_FOUND', ROOM_ACCESS_ERROR);
   if (room.owner_id !== user.id) {
@@ -585,16 +587,23 @@ export async function updateRoom(
   const patch: Record<string, unknown> = {};
   if (input.name !== undefined) patch.name = input.name.trim();
   if (input.description !== undefined) patch.description = input.description?.trim() ? input.description.trim() : null;
+  if (input.storageQuotaBytes !== undefined) patch.storage_quota_bytes = input.storageQuotaBytes;
 
   const { data, error } = await admin
     .from('rooms')
     .update(patch)
     .eq('id', roomId)
     .eq('owner_id', user.id)
-    .select('id, name, description')
+    .select('id, name, description, storage_quota_bytes')
     .single();
   if (error) throw error;
-  return data as { id: string; name: string; description: string | null };
+  const row = data as { id: string; name: string; description: string | null; storage_quota_bytes: number | string | null };
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    storageQuotaBytes: row.storage_quota_bytes === null || row.storage_quota_bytes === undefined ? null : Number(row.storage_quota_bytes),
+  };
 }
 
 // ---------------------------------------------------------------------------

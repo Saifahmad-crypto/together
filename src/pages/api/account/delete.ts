@@ -3,6 +3,7 @@ import { ApiError, apiHandler, jsonResponse, methodNotAllowed, readJsonBody } fr
 import { requireUser } from '@/lib/server/auth';
 import { createAdminClient } from '@/lib/server/supabase';
 import { deleteAccountSchema } from '@/lib/server/validation';
+import { drainDeletionJobs } from '@/lib/server/files';
 
 export const prerender = false;
 
@@ -21,6 +22,10 @@ export const POST: APIRoute = apiHandler(async (context) => {
     console.error('[account/delete] admin.deleteUser failed:', error.message);
     throw new ApiError(500, 'INTERNAL_ERROR', 'We couldn’t delete your account right now. Please try again.');
   }
+
+  // Owned rooms (and their files) were cascaded away; drain the cleanup jobs
+  // so their bucket objects don't linger. Failures stay pending for retry.
+  await drainDeletionJobs(admin);
 
   // Clear the (now orphaned) session cookies on this device.
   await context.locals.supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);

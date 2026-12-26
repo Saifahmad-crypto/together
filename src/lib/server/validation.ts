@@ -34,10 +34,18 @@ export const updateRoomSchema = z
       .max(80, 'Room names can be up to 80 characters.')
       .optional(),
     description: trimmedNullable(280, 'Description').optional(),
+    // Per-room storage quota override in bytes; null falls back to the server default.
+    storageQuotaBytes: z
+      .number({ error: 'Room storage quota must be a number of bytes.' })
+      .int('Room storage quota must be a whole number of bytes.')
+      .positive('Room storage quota must be greater than zero.')
+      .nullable()
+      .optional(),
   })
-  .refine((value) => value.name !== undefined || value.description !== undefined, {
-    message: 'Nothing to update.',
-  });
+  .refine(
+    (value) => value.name !== undefined || value.description !== undefined || value.storageQuotaBytes !== undefined,
+    { message: 'Nothing to update.' },
+  );
 
 /** A join target is EITHER a room code OR an invitation token — never both. */
 export const joinTargetSchema = z.union([
@@ -107,3 +115,40 @@ export const changePasswordSchema = z.object({
 export const deleteAccountSchema = z.object({
   confirmation: z.literal('DELETE', { error: 'Type DELETE to confirm.' }),
 });
+
+// ---------------------------------------------------------------------------
+// Phase 2 — file engine
+// ---------------------------------------------------------------------------
+
+export const uploadInitSchema = z
+  .object({
+    fileName: z
+      .string({ error: 'Choose a file to upload.' })
+      .min(1, 'Choose a file to upload.')
+      .max(512, 'That filename is too long.'),
+    sizeBytes: z
+      .number({ error: 'That file size is invalid.' })
+      .int('That file size is invalid.')
+      .min(0, 'That file size is invalid.')
+      .max(Number.MAX_SAFE_INTEGER, 'That file is too large.'),
+  })
+  .strict();
+
+export const uploadPartReportSchema = z
+  .object({
+    partNumber: z.number().int().min(1).max(10000),
+    etag: z.string().trim().min(1).max(200),
+  })
+  .strict();
+
+export const uploadPartUrlsSchema = z
+  .object({
+    partNumbers: z.array(z.number().int().min(1).max(10000)).min(1).max(1000),
+  })
+  .strict();
+
+export const zipDownloadSchema = z
+  .object({
+    fileIds: z.array(z.string().uuid('That file id isn’t valid.')).min(1, 'Choose at least one file to download.').max(100),
+  })
+  .strict();
