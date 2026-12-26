@@ -227,7 +227,9 @@ test.describe('Responsive layouts', () => {
       // Reopen and navigate to sign up.
       await menuButton.click();
       await page.getByRole('dialog', { name: 'Menu' }).getByRole('link', { name: 'Create a room' }).click();
-      await expect(page).toHaveURL(/\/signup$/);
+      // Guest-first: room creation goes through the guest identity flow.
+      await expect(page).toHaveURL(/\/guest\?next=%2Frooms%2Fcreate$/);
+      await expect(page.getByRole('button', { name: 'Continue as guest' })).toBeVisible();
       await context.close();
     }
 

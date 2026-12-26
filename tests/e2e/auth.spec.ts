@@ -24,7 +24,7 @@ test.describe('Landing page', () => {
 
     // Primary CTAs for a guest.
     const heroCreate = page.locator('main a', { hasText: 'Create a room' }).first();
-    await expect(heroCreate).toHaveAttribute('href', '/signup');
+    await expect(heroCreate).toHaveAttribute('href', '/rooms/create');
     await expect(page.locator('main a', { hasText: 'Join a room' }).first()).toHaveAttribute('href', '/join');
 
     // Sections: how it works, features, security, closing CTA, footer.
@@ -39,12 +39,14 @@ test.describe('Landing page', () => {
     await expect(page).toHaveURL(/#features$/);
     await expect(page.locator('#features')).toBeInViewport();
 
-    // "Join a room" as a guest goes to the protected /join → login with a next param.
+    // Guest-first: "Create a room" and "Join a room" go through the guest
+    // identity flow (/guest?next=…) instead of forcing registration.
     await heroCreate.click();
-    await expect(page).toHaveURL(/\/signup$/);
+    await expect(page).toHaveURL(/\/guest\?next=%2Frooms%2Fcreate$/);
+    await expect(page.getByRole('button', { name: 'Continue as guest' })).toBeVisible();
     await page.goto('/');
     await page.locator('main a', { hasText: 'Join a room' }).first().click();
-    await expect(page).toHaveURL(/\/login\?next=%2Fjoin$/);
+    await expect(page).toHaveURL(/\/guest\?next=%2Fjoin$/);
   });
 
   test('unknown URLs render the branded 404 page', async ({ page }) => {
@@ -59,17 +61,22 @@ test.describe('Landing page', () => {
 
 test.describe('Route protection', () => {
   test('protected pages redirect to login with a safe next param; APIs answer 401 JSON', async ({ page, request }) => {
-    const pages: Array<[string, RegExp]> = [
-      ['/dashboard', /\/login\?next=%2Fdashboard$/],
-      ['/rooms', /\/login\?next=%2Frooms$/],
-      ['/rooms/2f5242ba-3d7c-4eb5-b956-cc1cd909f73a', /\/login\?next=%2Frooms%2F/],
-      ['/settings', /\/login\?next=%2Fsettings$/],
-      ['/join?invite=abc', /\/login\?next=/],
+    // Account pages redirect to login; room pages/join offer the guest flow first.
+    const pages: Array<[string, RegExp, 'login' | 'guest']> = [
+      ['/dashboard', /\/login\?next=%2Fdashboard$/, 'login'],
+      ['/rooms', /\/guest\?next=%2Frooms$/, 'guest'],
+      ['/rooms/2f5242ba-3d7c-4eb5-b956-cc1cd909f73a', /\/guest\?next=%2Frooms%2F/, 'guest'],
+      ['/settings', /\/login\?next=%2Fsettings$/, 'login'],
+      ['/join?invite=abc', /\/guest\?next=%2Fjoin/, 'guest'],
     ];
-    for (const [path, pattern] of pages) {
+    for (const [path, pattern, kind] of pages) {
       await page.goto(path);
       await expect(page, `guest visiting ${path}`).toHaveURL(pattern);
-      await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+      if (kind === 'login') {
+        await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+      } else {
+        await expect(page.getByRole('button', { name: 'Continue as guest' })).toBeVisible();
+      }
     }
 
     // Password reset is a special case: no session means the recovery link is gone.
@@ -238,20 +245,20 @@ test.describe('Sign in and sign out', () => {
     await expect(verifierPage).toHaveURL(/\/dashboard$/);
     await verifier.close();
 
-    // Deep link → login → returns to the deep link.
-    await gotoHydrated(page, '/rooms');
-    await expect(page).toHaveURL(/\/login\?next=%2Frooms$/);
+    // Deep link to an account page → login → returns to the deep link.
+    // (Room paths now offer the guest flow first; see Route protection above.)
+    await gotoHydrated(page, '/dashboard');
+    await expect(page).toHaveURL(/\/login\?next=%2Fdashboard$/);
 
     await page.getByLabel('Email', { exact: true }).fill(user.email);
     await page.getByLabel('Password', { exact: true }).fill('WrongPassword9');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(page.getByText(/email and password don’t match/i)).toBeVisible();
-    await expect(page).toHaveURL(/\/login\?next=%2Frooms$/);
+    await expect(page).toHaveURL(/\/login\?next=%2Fdashboard$/);
 
     await page.getByLabel('Password', { exact: true }).fill(user.password);
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await expect(page).toHaveURL(/\/rooms$/);
-    await expect(page.getByRole('heading', { level: 1 })).toContainText('My rooms');
+    await expect(page).toHaveURL(/\/dashboard$/);
 
     // Session is real: the API accepts it.
     const profile = await page.request.get('/api/profile');
