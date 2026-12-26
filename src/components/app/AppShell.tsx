@@ -14,6 +14,7 @@ import {
 import { Logo } from '@/components/ui/Logo';
 import { Avatar } from '@/components/ui/Avatar';
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
+import { NotificationBell } from '@/components/ui/NotificationBell';
 import { CreateRoomDialog } from './CreateRoomDialog';
 import { cn } from '@/lib/cn';
 import type { AvatarColor } from '@/lib/types';
@@ -109,6 +110,11 @@ function SidebarContent({
             <Settings className="size-3.5" aria-hidden />
             Settings
           </a>
+          <NotificationBell
+            unreadCount={unreadCount}
+            onClick={() => setNavOpen(!navOpen)}
+            className="size-8 rounded-full bg-surface p-1"
+          />
           <div className="flex items-center gap-1.5">
             <ThemeToggle persistProfile className="size-8 border-transparent bg-transparent" />
             <form method="post" action="/auth/signout">

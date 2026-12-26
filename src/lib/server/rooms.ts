@@ -568,6 +568,17 @@ export async function createRoom(
     detail: { name },
   });
 
+  // Notify the owner that their room was created
+  await admin.rpc('notify_insert', {
+    p_recipient_id: user.id,
+    p_type: 'system',
+    p_title: 'Room created',
+    p_description: `Your room "${name}" has been created.`,
+    p_room_id: room.id,
+    p_user_id: user.id,
+    p_related_id: null,
+  });
+
   const membership = await getMembership(admin, room.id, user.id);
   const summary = mapRoomSummary(room, 'owner', membership?.joined_at ?? room.created_at, null, 1);
   return { room: summary, invitation };
@@ -763,6 +774,28 @@ export async function joinRoom(
       type: 'member_joined',
       detail: { via: 'code' },
     });
+
+    // Notify all existing members that user joined
+    const { data: members } = await admin
+      .from('room_members')
+      .select('user_id')
+      .eq('room_id', room.id)
+      .neq('user_id', user.id);
+    if (members && members.length > 0) {
+      const recipientIds = members.map((m: any) => m.user_id).filter(Boolean);
+      for (const rid of recipientIds) {
+        await admin.rpc('notify_insert', {
+          p_recipient_id: rid,
+          p_type: 'member_joined',
+          p_title: 'Member joined',
+          p_description: `${actorName} joined the room.`,
+          p_room_id: room.id,
+          p_user_id: user.id,
+          p_related_id: null,
+        });
+      }
+    }
+
     return { roomId: room.id, alreadyMember: false };
   }
 
@@ -813,6 +846,28 @@ export async function joinRoom(
     type: 'member_joined',
     detail: { via: 'invite' },
   });
+
+  // Notify all existing members that user joined via invitation
+  const { data: members } = await admin
+    .from('room_members')
+    .select('user_id')
+    .eq('room_id', invitation.room_id)
+    .neq('user_id', user.id);
+  if (members && members.length > 0) {
+    const recipientIds = members.map((m: any) => m.user_id).filter(Boolean);
+    for (const rid of recipientIds) {
+      await admin.rpc('notify_insert', {
+        p_recipient_id: rid,
+        p_type: 'member_joined',
+        p_title: 'Member joined',
+        p_description: `${actorName} joined the room via invitation.`,
+        p_room_id: invitation.room_id,
+        p_user_id: user.id,
+        p_related_id: null,
+      });
+    }
+  }
+
   return { roomId: invitation.room_id, alreadyMember: false };
 }
 

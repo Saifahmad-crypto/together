@@ -2,7 +2,7 @@
 
 import type { FileCategory, PreviewKind } from './files/shared';
 
-export type RoomRole = 'owner' | 'member';
+export type RoomRole = 'owner' | 'admin' | 'member';
 export type ThemePreference = 'light' | 'dark' | 'system';
 export type AvatarColor = 'ember' | 'amber' | 'moss' | 'teal' | 'sky' | 'indigo' | 'plum' | 'rose';
 

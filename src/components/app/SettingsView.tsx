@@ -181,6 +181,7 @@ function SettingsInner() {
           <AccountSection profile={profile} />
           <SessionSection />
           <DangerSection />
+          <NotificationPreferences profile={profile} />
         </div>
       </div>
     </div>

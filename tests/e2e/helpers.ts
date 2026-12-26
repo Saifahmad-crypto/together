@@ -49,6 +49,20 @@ export async function resetLocalTestData(): Promise<void> {
   if (!res.ok) throw new Error(`Could not reset local test data: ${res.status} ${await res.text()}`);
 }
 
+/** Resets the Supabase Storage emulator data (removes all objects). */
+export async function resetStorageEmulator(): Promise<void> {
+  try {
+    const res = await fetch(`http://127.0.0.1:${Number(process.env.STORAGE_EMULATOR_PORT || 19002)}/object/remove`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ prefixes: [] }),
+    });
+    if (!res.ok) console.warn(`Storage emulator reset returned ${res.status}`);
+  } catch {
+    // Ignored — the emulator may not be running.
+  }
+}
+
 let pool: pg.Pool | null = null;
 function db(): pg.Pool {
   if (!pool) pool = new pg.Pool({ connectionString: DB_URL, max: 4 });

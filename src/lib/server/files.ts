@@ -885,6 +885,28 @@ export async function completeUpload(admin: SupabaseClient, user: User, sessionI
     type: 'file_uploaded',
     detail: { fileId: file.id, name: readyFile.name, sizeBytes: actualSize, category: file.category },
   });
+
+  // Notify all room members (except uploader) that a file was uploaded
+  const { data: members } = await admin
+    .from('room_members')
+    .select('user_id')
+    .eq('room_id', file.room_id)
+    .neq('user_id', user.id);
+  if (members && members.length > 0) {
+    const recipientIds = members.map((m: any) => m.user_id).filter(Boolean);
+    for (const rid of recipientIds) {
+      await admin.rpc('notify_insert', {
+        p_recipient_id: rid,
+        p_type: 'file_uploaded',
+        p_title: 'File uploaded',
+        p_description: `${actorName} uploaded ${readyFile.name}.`,
+        p_room_id: file.room_id,
+        p_user_id: user.id,
+        p_related_id: file.id,
+      });
+    }
+  }
+
   return mapFile(readyFile, user.id, role);
 }
 
@@ -1282,6 +1304,27 @@ export async function deleteFile(admin: SupabaseClient, user: User, fileId: stri
         type: 'file_deleted',
         detail: { fileId: file.id, name: file.name },
       });
+
+      // Notify all room members (except deleter) that a file was deleted
+      const { data: members } = await admin
+        .from('room_members')
+        .select('user_id')
+        .eq('room_id', file.room_id)
+        .neq('user_id', user.id);
+      if (members && members.length > 0) {
+        const recipientIds = members.map((m: any) => m.user_id).filter(Boolean);
+        for (const rid of recipientIds) {
+          await admin.rpc('notify_insert', {
+            p_recipient_id: rid,
+            p_type: 'file_deleted',
+            p_title: 'File deleted',
+            p_description: `${actorName} deleted ${file.name}.`,
+            p_room_id: file.room_id,
+            p_user_id: user.id,
+            p_related_id: file.id,
+          });
+        }
+      }
     }
   }
 

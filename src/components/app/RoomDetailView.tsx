@@ -34,10 +34,12 @@ import { FormBanner } from '@/components/auth/GoogleButton';
 import { ActivityFeed } from './ActivityFeed';
 import { RoleBadge } from './RoomCard';
 import { SharedFilesSection } from '@/components/files/SharedFilesSection';
+import { ActivityTimeline } from './ActivityTimeline';
 import { ApiRequestError, apiFetch, errorMessage } from '@/lib/api-client';
+import { useRealtimeNotifications } from '@/lib/use-realtime-notifications';
 import { setFlash } from '@/lib/flash';
 import { formatCodeForDisplay, formatDate, relativeTime, timeUntil } from '@/lib/format';
-import type { InvitationInfo, InvitationStatus, RoomDetail } from '@/lib/types';
+import type { InvitationInfo, InvitationStatus, RoomMemberInfo, RoomDetail } from '@/lib/types';
 
 // ---------------------------------------------------------------------------
 // Small presentational helpers
@@ -1022,6 +1024,10 @@ function RoomDetailInner({ roomId, justCreated, justJoined }: { roomId: string; 
                 it.
               </p>
             )}
+            {/* Chat section — visible to all members */}
+            {isMember ? (
+              <ChatSection roomId={detail.id} isMember={detail.role === 'owner'} />
+            ) : null}
           </section>
         </div>
       </div>

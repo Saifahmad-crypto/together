@@ -46,6 +46,12 @@ const PROXY_PORT = Number(process.env.PROXY_PORT || 54321);
 const S3_PORT = Number(process.env.S3_EMULATOR_PORT || 19000);
 const S3_INTERNAL_PORT = Number(process.env.S3_EMULATOR_INTERNAL_PORT || 19001);
 const S3_DATA_DIR = path.join(STACK_DIR, 's3-data');
+
+// Supabase Storage emulator (custom, not s3rver). Handles signed URLs, TUS,
+// and the Supabase Storage API routes that the app's server-side adapter uses.
+const STORAGE_EMULATOR_PORT = Number(process.env.STORAGE_EMULATOR_PORT || 19002);
+const STORAGE_EMULATOR_DATA_DIR = path.join(STACK_DIR, 'storage-data');
+
 const STATE_FILE = path.join(STACK_DIR, 'stack.json');
 const LOG_DIR = path.join(STACK_DIR, 'logs');
 
@@ -235,7 +241,7 @@ function writePostgrestConfig() {
 function stopServices() {
   const state = readState();
   let stopped = 0;
-  for (const name of ['proxy', 'auth-emulator', 'postgrest', 's3-emulator']) {
+  for (const name of ['proxy', 'auth-emulator', 'postgrest', 's3-emulator', 'storage-emulator']) {
     const pid = state.pids?.[name];
     if (pid && killPid(pid)) {
       stopped += 1;
@@ -313,6 +319,26 @@ async function startServices() {
     log(`s3 emulator started (pid ${proc.pid}) on ${S3_PORT}`);
   }
 
+  if (state.pids?.['storage-emulator'] && isAlive(state.pids['storage-emulator'])) {
+    pids['storage-emulator'] = state.pids['storage-emulator'];
+    log(`storage emulator already running (pid ${pids['storage-emulator']})`);
+  } else {
+    const proc = spawnDetached('storage-emulator', process.execPath, [path.join(__dirname, 'storage-emulator.mjs')], {
+      env: {
+        TOGETHER_STACK_DIR: STACK_DIR,
+        STORAGE_EMULATOR_PORT: String(STORAGE_EMULATOR_PORT),
+        STORAGE_EMULATOR_DATA_DIR: STORAGE_EMULATOR_DATA_DIR,
+      },
+    });
+    pids['storage-emulator'] = proc.pid;
+    try {
+      await waitFor('storage emulator', STORAGE_EMULATOR_PORT, 15000);
+    } catch (error) {
+      throw new Error(`${error.message}\n${tailLog(proc.logPath, 20)}`);
+    }
+    log(`storage emulator started (pid ${proc.pid}) on ${STORAGE_EMULATOR_PORT}`);
+  }
+
   if (state.pids?.proxy && isAlive(state.pids.proxy)) {
     pids.proxy = state.pids.proxy;
     log(`gateway proxy already running (pid ${pids.proxy})`);
@@ -350,7 +376,8 @@ async function main() {
     if (!keepData) {
       await resetDatabase();
       fs.rmSync(S3_DATA_DIR, { recursive: true, force: true });
-      log('cleared local S3 emulator data');
+      fs.rmSync(STORAGE_EMULATOR_DATA_DIR, { recursive: true, force: true });
+      log('cleared local S3 and storage emulator data');
     }
     await startServices();
     log(`ready — Supabase URL for .env: http://127.0.0.1:${PROXY_PORT}`);
@@ -368,6 +395,7 @@ async function main() {
     stopServices();
     await resetDatabase();
     fs.rmSync(S3_DATA_DIR, { recursive: true, force: true });
+    fs.rmSync(STORAGE_EMULATOR_DATA_DIR, { recursive: true, force: true });
     await startServices();
     log('reset complete.');
     return;
@@ -380,6 +408,7 @@ async function main() {
       ['auth emulator', AUTH_PORT],
       ['gateway proxy', PROXY_PORT],
       ['s3 emulator', S3_PORT],
+      ['storage emulator', STORAGE_EMULATOR_PORT],
     ];
     for (const [label, port] of checks) {
       log(`${label.padEnd(15)} :${port} ${(await portOpen(port)) ? 'up' : 'down'}`);
