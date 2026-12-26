@@ -266,15 +266,9 @@ MAINTENANCE_SECRET=<long random secret, >= 16 chars>
 
 It returns a JSON summary `{ expiredFiles, abandonedUploads, requeuedJobs, reconciledFiles, jobs: { done, pending, failed, skipped }, finishedAt }` and is idempotent. If `MAINTENANCE_SECRET` is empty or shorter than 16 characters the endpoint returns `503 MAINTENANCE_UNAUTHORIZED`.
 
-**Vercel Cron:** add a `vercel.json` at the repo root and a `CRON_SECRET` environment variable equal to `MAINTENANCE_SECRET` (Vercel sends `Authorization: Bearer $CRON_SECRET` automatically):
+**Vercel Cron:** the repository ships a root `vercel.json` that schedules `GET /api/maintenance/process` **daily at 03:00 UTC** (`0 3 * * *`). That is the most frequent schedule Vercel Hobby allows - Hobby accounts reject hourly expressions at deploy time. On Pro/Enterprise (or with an external scheduler) you can change it to hourly (`0 * * * *`). Vercel Cron only runs on **production** deployments, never on previews. Set `CRON_SECRET` equal to `MAINTENANCE_SECRET` in the project's environment variables (Vercel sends `Authorization: Bearer $CRON_SECRET` automatically; characters must be header-safe, e.g. base64url).
 
-```json
-{
-  "crons": [{ "path": "/api/maintenance/process", "schedule": "0 * * * *" }]
-}
-```
-
-Any external scheduler can call the endpoint with the same bearer token. The endpoint takes the maintenance secret; normal user session cookies are not accepted. It is not reachable without the secret.
+Any external scheduler can call the endpoint with the same bearer token. The endpoint takes the maintenance secret; normal user session cookies are not accepted. It is not reachable without the secret. See [STAGING.md](STAGING.md) for the full staging checklist (separate staging project vs preview, CRON_SECRET rotation, protection bypass for preview URLs).
 
 ### 4.7 Verify locally
 
@@ -309,7 +303,7 @@ npm run build     # production build → .vercel/output
 
 ## 6. Deploy to Vercel
 
-TOGETHER uses `@astrojs/vercel` with `output: 'server'`, so every page and API route runs on demand on Vercel's Node.js runtime (Fluid compute / serverless functions).
+TOGETHER uses `@astrojs/vercel` with `output: 'server'`, so every page and API route runs on demand on Vercel's Node.js runtime (Fluid compute / serverless functions). For a first staged rollout, follow the complete, exact-name checklist in **[STAGING.md](STAGING.md)**; the summary below is the quick path.
 
 1. Push the repository to GitHub/GitLab/Bitbucket and **Import Project** in Vercel. The framework preset is detected as Astro; keep the defaults:
    - Install command: `npm install`
@@ -321,13 +315,14 @@ TOGETHER uses `@astrojs/vercel` with `output: 'server'`, so every page and API r
    - `PUBLIC_SITE_URL` = `https://<your-domain>` (leave unset on previews so invitation links use the preview origin)
    - `SUPABASE_SERVICE_ROLE_KEY` (mark as sensitive)
    - `INVITE_TOKEN_SECRET` (mark as sensitive; keep it identical across environments if invitation links should survive a redeploy — they always survive restarts as long as the secret is unchanged)
-   - `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` (mark as sensitive; leave `R2_ENDPOINT` empty and `R2_FORCE_PATH_STYLE=false` for Cloudflare R2)
+   - `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` (mark as sensitive), `R2_REGION=auto`; leave `R2_ENDPOINT` empty and `R2_FORCE_PATH_STYLE=false` for Cloudflare R2
    - `MAINTENANCE_SECRET` (mark as sensitive) and, if you use Vercel Cron, `CRON_SECRET` with the same value
    - Optional: `FILES_*` limits/quota/TTL overrides (see 4.5) and `FILES_DEFAULT_EXPIRY_DAYS`
+   - The exact 24-variable table with scopes and defaults is in [STAGING.md §4](STAGING.md#4-environment-variables--exact-names-and-where-they-belong).
 3. Back in Supabase: add `https://<your-domain>/auth/callback` to **Authentication → URL Configuration → Redirect URLs** and update the **Site URL** to `https://<your-domain>` (this also updates the `{{ .SiteURL }}` used in email templates). Add the production origin to the Google OAuth client's **Authorised JavaScript origins**.
 4. Back in Cloudflare R2: add the production origin to the bucket's **CORS policy** (`AllowedOrigins`, see 4.3), and confirm the lifecycle rule from 4.4 is active.
-5. Deploy. `maxDuration` is set to 15 seconds in `astro.config.mjs`. Ordinary API routes finish well within that; multipart uploads happen directly between the browser and R2 so large files do not run through the function. ZIP downloads stream through a function and are bounded by `maxDuration` and the 100-file limit - for very large archives raise `maxDuration` (plan permitting) or download files individually. Live Vercel timeout/size behaviour for very large ZIPs has not been exercised in this environment.
-6. If you use Vercel Cron, add the `vercel.json` from 4.6 (or configure an external scheduler to call `/api/maintenance/process` with `Authorization: Bearer <MAINTENANCE_SECRET>`). Verify one scheduled run succeeds in the Vercel logs.
+5. Deploy. `maxDuration` is set to 300 seconds in `astro.config.mjs` (Hobby maximum with Fluid compute; Pro allows up to 800). Ordinary API routes finish in well under a second; multipart uploads go directly between the browser and R2 so large files never run through the function. ZIP downloads stream through a function (one R2 object at a time, up to 100 files) and are bounded by `maxDuration` and the 100-file limit - for very large archives raise `maxDuration` on Pro or download files individually. Live Vercel timeout/size behaviour for very large ZIPs has not been exercised in this environment.
+6. The root `vercel.json` registers the daily maintenance cron (`0 3 * * *`, Hobby-safe; change to `0 * * * *` on Pro). If you prefer an external scheduler, call `/api/maintenance/process` with `Authorization: Bearer <MAINTENANCE_SECRET>` instead; Vercel Cron only runs on production deployments, not previews. Verify one scheduled run succeeds in **Observability -> Schedules -> Cron Jobs -> View Logs**.
 7. Set `PUBLIC_SITE_URL` correctly before sharing invitations — links are derived from it at read time by the owner's browser session (the server returns fully-formed URLs built from `PUBLIC_SITE_URL` or the request origin).
 
 ### 6.1 Post-deploy smoke test

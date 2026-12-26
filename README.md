@@ -148,7 +148,7 @@ The bucket is always private: downloads and previews are short-lived presigned U
 - **Expiry:** Uploads receive `expires_at = now() + FILES_DEFAULT_EXPIRY_DAYS` (no expiry when 0). Expired files disappear from listings and downloads return `410 FILE_EXPIRED`; the maintenance pass marks them `deleted` (reason `expired`) and queues storage cleanup.
 - **Abandoned uploads:** Sessions older than `FILES_SESSION_TTL_HOURS` (24h minimum for the maintenance reaper) can no longer be resumed; maintenance aborts their multipart upload in R2, removes the unfinished row/session, and records an `upload_aborted` deletion job.
 - **Deletion jobs:** Deleting a file marks it `deletion_pending`, enqueues a `file_deletion_jobs` row (trigger) and attempts immediate cleanup; on failure the job stays `pending` and the maintenance pass retries it. Deleting a room or account cascades rows and enqueues cleanup jobs for their objects; the maintenance pass drains them. Stale `processing` claims older than 10 minutes are re-queued, and `deletion_pending` files without an active job are reconciled.
-- **Maintenance endpoint:** `GET` or `POST /api/maintenance/process` with `Authorization: Bearer <MAINTENANCE_SECRET>` or `x-maintenance-secret: <MAINTENANCE_SECRET>`. It returns `{ expiredFiles, abandonedUploads, requeuedJobs, reconciledFiles, jobs: { done, pending, failed, skipped }, finishedAt }`. Example Vercel Cron (`vercel.json`): `{ "crons": [{ "path": "/api/maintenance/process", "schedule": "0 * * * *" }] }` - configure `MAINTENANCE_SECRET` in the project first (Vercel Cron sends `Authorization: Bearer $CRON_SECRET`; set `CRON_SECRET` to the same value or call from your own scheduler). Without the secret the endpoint returns `401 MAINTENANCE_UNAUTHORIZED`.
+- **Maintenance endpoint:** `GET` or `POST /api/maintenance/process` with `Authorization: Bearer <MAINTENANCE_SECRET>` or `x-maintenance-secret: <MAINTENANCE_SECRET>`. It returns `{ expiredFiles, abandonedUploads, requeuedJobs, reconciledFiles, jobs: { done, pending, failed, skipped }, finishedAt }`. The root `vercel.json` schedules it daily at 03:00 UTC (`{ "crons": [{ "path": "/api/maintenance/process", "schedule": "0 3 * * *" }] }`) - the most frequent schedule Vercel Hobby allows; change to `"0 * * * *"` on Pro/Enterprise. Configure `MAINTENANCE_SECRET` in the project first (Vercel sends `Authorization: Bearer $CRON_SECRET`; set `CRON_SECRET` to the same value, or call from your own scheduler). A missing/wrong bearer token returns `401 MAINTENANCE_UNAUTHORIZED`; an unset or too-short `MAINTENANCE_SECRET` returns `503 MAINTENANCE_UNAUTHORIZED`. Vercel Cron runs only on production deployments. See [docs/STAGING.md](docs/STAGING.md).
 
 ---
 
@@ -179,7 +179,7 @@ tests/e2e/      Playwright specs + helpers
 scripts/
   dev-stack/    Local Postgres + PostgREST + auth emulator + S3 emulator + gateway proxy (test-only)
   db-tests/     Runner for the RLS SQL suite
-docs/           SETUP.md, LOCAL-TESTING.md, SECURITY.md
+docs/           SETUP.md, STAGING.md, LOCAL-TESTING.md, SECURITY.md
 ```
 
 ---
@@ -288,5 +288,6 @@ The application code paths for those are standard Supabase/Cloudflare/Vercel flo
 ## Documentation
 
 - [docs/SETUP.md](docs/SETUP.md) - Supabase project, migrations, Auth, email templates, OAuth, Cloudflare R2 bucket/token/CORS/lifecycle, quotas, maintenance scheduling and Vercel deployment.
+- [docs/STAGING.md](docs/STAGING.md) - staging deployment checklist: blockers/traps, exact 24 env vars, Vercel/Supabase/R2 settings, Cron vs previews, real-service smoke tests and platform limits.
 - [docs/LOCAL-TESTING.md](docs/LOCAL-TESTING.md) - the bundled Postgres/PostgREST/auth-emulator/S3-emulator stack and how to run every test locally.
 - [docs/SECURITY.md](docs/SECURITY.md) - threat model notes, authorization matrix, secrets handling, file security, rate limits.
