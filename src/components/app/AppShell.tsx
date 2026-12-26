@@ -7,6 +7,7 @@ import {
   MailWarning,
   Menu,
   Plus,
+  Search,
   Settings,
   UserPlus,
   X,
@@ -14,8 +15,8 @@ import {
 import { Logo } from '@/components/ui/Logo';
 import { Avatar } from '@/components/ui/Avatar';
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
-import { NotificationBell } from '@/components/ui/NotificationBell';
 import { CreateRoomDialog } from './CreateRoomDialog';
+import { CommandPalette } from '@/components/ui/CommandPalette';
 import { cn } from '@/lib/cn';
 import type { AvatarColor } from '@/lib/types';
 
@@ -41,11 +42,13 @@ function SidebarContent({
   user,
   onNavigate,
   onNewRoom,
+  onOpenPalette,
 }: {
   active: ShellSection;
   user: ShellUser;
   onNavigate?: () => void;
   onNewRoom: () => void;
+  onOpenPalette: () => void;
 }) {
   return (
     <div className="flex h-full flex-col">
@@ -61,6 +64,16 @@ function SidebarContent({
         >
           <Plus className="size-4 transition-transform duration-300 group-hover:rotate-90" aria-hidden />
           New room
+        </button>
+        <button
+          type="button"
+          onClick={onOpenPalette}
+          className="mt-2 flex h-10 w-full items-center gap-2 rounded-full border border-line bg-surface px-4 text-[13px] text-ink-3 transition-colors hover:border-line-strong hover:text-ink-2 focus-visible:outline-2 focus-visible:outline-accent"
+          aria-label="Open command palette"
+        >
+          <Search className="size-3.5" aria-hidden />
+          <span className="flex-1 text-left">Jump to…</span>
+          <kbd className="rounded border border-line bg-surface-2 px-1.5 py-0.5 font-mono text-[10px]">Ctrl K</kbd>
         </button>
       </div>
 
@@ -110,11 +123,6 @@ function SidebarContent({
             <Settings className="size-3.5" aria-hidden />
             Settings
           </a>
-          <NotificationBell
-            unreadCount={unreadCount}
-            onClick={() => setNavOpen(!navOpen)}
-            className="size-8 rounded-full bg-surface p-1"
-          />
           <div className="flex items-center gap-1.5">
             <ThemeToggle persistProfile className="size-8 border-transparent bg-transparent" />
             <form method="post" action="/auth/signout">
@@ -145,6 +153,19 @@ export function AppShell({
 }) {
   const [createOpen, setCreateOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+      event.preventDefault();
+      setPaletteOpen((v) => !v);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -171,7 +192,7 @@ export function AppShell({
 
       {/* Desktop sidebar */}
       <aside className="fixed inset-y-0 left-0 z-40 hidden w-[268px] border-r border-line bg-bg-elevated/70 backdrop-blur-xl lg:block">
-        <SidebarContent active={active} user={user} onNewRoom={() => setCreateOpen(true)} />
+        <SidebarContent active={active} user={user} onNewRoom={() => setCreateOpen(true)} onOpenPalette={() => setPaletteOpen(true)} />
       </aside>
 
       {/* Mobile header */}
@@ -222,6 +243,10 @@ export function AppShell({
                 setMenuOpen(false);
                 setCreateOpen(true);
               }}
+              onOpenPalette={() => {
+                setMenuOpen(false);
+                setPaletteOpen(true);
+              }}
             />
           </div>
         </div>
@@ -247,6 +272,7 @@ export function AppShell({
       </div>
 
       <CreateRoomDialog open={createOpen} onClose={() => setCreateOpen(false)} />
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} onNewRoom={() => setCreateOpen(true)} />
     </div>
   );
 }

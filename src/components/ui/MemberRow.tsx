@@ -1,85 +1,97 @@
-import { UserPlus, Users, Shield, UsersOff } from 'lucide-react';
 import { cn } from '@/lib/cn';
 
+export type MemberRole = 'owner' | 'admin' | 'member' | 'guest';
+
 interface MemberRowProps {
-  role: 'owner' | 'admin' | 'member';
+  role: MemberRole;
   displayName: string;
   avatarUrl: string | null;
   avatarColor: string;
   joinedAt: string;
   isYou: boolean;
-  onRoleChange: (newRole: 'owner' | 'admin' | 'member') => void;
-  onRemove: () => void;
+  onRoleChange?: (newRole: MemberRole) => void;
+  onRemove?: () => void;
   canPromote: boolean;
   canRemove: boolean;
 }
 
+const ROLE_LABELS: Record<MemberRole, string> = {
+  owner: 'Owner',
+  admin: 'Admin',
+  member: 'Member',
+  guest: 'Guest',
+};
+
+const ROLE_CLASSES: Record<MemberRole, string> = {
+  owner: 'bg-accent-soft text-accent-strong',
+  admin: 'bg-accent-soft text-accent-strong',
+  member: 'bg-surface-2 text-ink-2',
+  guest: 'border border-dashed border-line-strong bg-surface text-ink-3',
+};
+
 /** Single member row in the member list. */
-export function MemberRow({ role, displayName, avatarUrl, avatarColor, joinedAt, isYou, onRoleChange, onRemove, canPromote, canRemove }: MemberRowProps) {
-  const roleLabels: Record<'owner' | 'admin' | 'member', string> = {
-    owner: 'Owner',
-    admin: 'Admin',
-    member: 'Member',
-  };
-
-  const roleClasses: Record<'owner' | 'admin' | 'member', string> = {
-    owner: 'bg-accent-soft text-accent-strong',
-    admin: 'bg-primary-soft text-primary',
-    member: 'bg-surface-2 text-ink-2',
-  };
-
-  const roleBadgeClasses: Record<'owner' | 'admin' | 'member', string> = {
-    owner: 'text-accent',
-    admin: 'text-primary',
-    member: 'text-ink-2',
-  };
-
+export function MemberRow({
+  role,
+  displayName,
+  avatarUrl,
+  avatarColor,
+  joinedAt,
+  isYou,
+  onRoleChange,
+  onRemove,
+  canPromote,
+  canRemove,
+}: MemberRowProps) {
   return (
-    <div className="flex items-center gap-3 py-3 border-b border-line first:pt-0 last:pb-0">
-      <div className="size-8 rounded-full flex items-center justify-center shrink-0">
+    <div className="flex items-center gap-3 border-b border-line py-3 first:pt-0 last:border-b-0 last:pb-0">
+      <div className="flex size-8 shrink-0 items-center justify-center rounded-full">
         {avatarUrl ? (
-          <img
-            src={avatarUrl}
-            alt={displayName}
-            className="size-7 rounded-full object-cover"
-            loading="lazy"
-          />
+          <img src={avatarUrl} alt="" className="size-7 rounded-full object-cover" loading="lazy" />
         ) : (
-          <span className="size-7 rounded-full bg-avatar-color text-[10px] font-bold">{displayName.charAt(0).toUpperCase()}</span>
+          <span
+            className="flex size-7 items-center justify-center rounded-full text-[10px] font-bold text-white"
+            style={{ backgroundColor: avatarColor || undefined }}
+            aria-hidden
+          >
+            {displayName.charAt(0).toUpperCase()}
+          </span>
         )}
       </div>
 
-      <div className="flex-1 min-w-0">
-        <p className="truncate text-[13px] font-medium {isYou ? 'text-primary' : 'text-ink'}">
+      <div className="min-w-0 flex-1">
+        <p className={cn('truncate text-[13px] font-medium', isYou ? 'text-accent-strong' : 'text-ink')}>
           {displayName}
+          {isYou ? <span className="ml-1.5 text-[10px] font-normal text-ink-3">(you)</span> : null}
         </p>
-        <p className="text-[10px] text-ink-2">{joinedAt}</p>
+        <p className="text-[11px] text-ink-3">{joinedAt}</p>
       </div>
 
-      <div className="size-3 rounded {roleClasses.role} flex items-center justify-center shrink-0">
-        {role}
-      </div>
+      <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium', ROLE_CLASSES[role])}>
+        {ROLE_LABELS[role]}
+      </span>
 
-      {!isYou && canRemove && (
+      {!isYou && canRemove && onRemove ? (
         <button
+          type="button"
           onClick={onRemove}
-          className="rounded-md py-1 px-2 text-[10px] font-medium text-danger hover:bg-danger-soft hover:text-danger transition-colors"
-          aria-label="Remove member"
+          className="shrink-0 rounded-md px-2 py-1 text-[11px] font-medium text-danger transition-colors hover:bg-danger-soft focus-visible:outline-2 focus-visible:outline-accent"
+          aria-label={`Remove ${displayName}`}
         >
           Remove
         </button>
-      )}
+      ) : null}
 
-      {canPromote && role !== 'owner' && (
+      {canPromote && role !== 'owner' && role !== 'guest' && onRoleChange ? (
         <select
-          onChange={(e) => onRoleChange(e.target.value as 'owner' | 'admin' | 'member')}
-          className="rounded-md py-1 px-2 text-[10px] font-medium bg-surface border border-line select-none"
+          value={role}
+          onChange={(e) => onRoleChange(e.target.value as MemberRole)}
+          className="shrink-0 rounded-md border border-line bg-surface px-2 py-1 text-[11px] font-medium"
+          aria-label={`Change role for ${displayName}`}
         >
-          <option value="member">{roleLabels.member}</option>
-          <option value="admin">{roleLabels.admin}</option>
-          <option value="owner" disabled>{roleLabels.owner}</option>
+          <option value="member">{ROLE_LABELS.member}</option>
+          <option value="admin">{ROLE_LABELS.admin}</option>
         </select>
-      )}
+      ) : null}
     </div>
   );
 }
