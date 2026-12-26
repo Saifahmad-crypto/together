@@ -7,6 +7,8 @@ import { SharedFilesSection } from '@/components/files/SharedFilesSection';
 import { ChatSection } from './ChatSection';
 import { MembersView } from './MembersView';
 import { NotificationCenter } from '@/components/ui/NotificationCenter';
+import { EditRoomDialog } from './RoomDetailView';
+import { CreateRoomDialog } from './CreateRoomDialog';
 import { ApiRequestError, apiFetch, errorMessage } from '@/lib/api-client';
 import { formatCodeForDisplay, formatDate } from '@/lib/format';
 import { cn } from '@/lib/cn';
@@ -193,19 +195,8 @@ function RoomSettingsInner({ roomId, roomName }: { roomId: string; roomName: str
   );
 }
 
-// Lazy-loaded to avoid pulling the whole room-detail monolith into other pages'
-// bundles at module scope via a static import cycle; resolved dynamically.
-function RoomSettingsDialog(props: { detail: RoomDetail; open: boolean; onClose: () => void; onSaved: (patch: { name: string; description: string | null; storageQuotaBytes: number | null }) => void }) {
-  const [DialogImpl, setDialogImpl] = useState<React.ComponentType<typeof props> | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    import('./RoomDetailView').then((mod) => {
-      if (!cancelled) setDialogImpl(() => mod.EditRoomDialog as React.ComponentType<typeof props>);
-    });
-    return () => { cancelled = true; };
-  }, []);
-  if (!DialogImpl) return null;
-  return <DialogImpl {...props} />;
+function RoomSettingsDialog({ detail, open, onClose, onSaved }: { detail: RoomDetail; open: boolean; onClose: () => void; onSaved: (patch: { name: string; description: string | null; storageQuotaBytes: number | null }) => void }) {
+  return <EditRoomDialog room={detail} open={open} onClose={onClose} onSaved={onSaved} />;
 }
 
 export function CreateRoomPage() {
@@ -219,7 +210,7 @@ export function CreateRoomPage() {
 function CreateRoomDialogLazy() {
   const [open, setOpen] = useState(true);
   return (
-    <CreateRoomDialogImport
+    <CreateRoomDialog
       open={open}
       onClose={() => {
         setOpen(false);
@@ -227,19 +218,6 @@ function CreateRoomDialogLazy() {
       }}
     />
   );
-}
-
-function CreateRoomDialogImport(props: { open: boolean; onClose: () => void }) {
-  const [Comp, setComp] = useState<React.ComponentType<typeof props> | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    import('./CreateRoomDialog').then((mod) => {
-      if (!cancelled) setComp(() => mod.CreateRoomDialog as React.ComponentType<typeof props>);
-    });
-    return () => { cancelled = true; };
-  }, []);
-  if (!Comp) return null;
-  return <Comp {...props} />;
 }
 
 export function RoomSettingsPage({ roomId, roomName }: { roomId: string; roomName: string }) {

@@ -1,0 +1,97 @@
+﻿
+> together@0.1.0 pretest:e2e
+> node scripts/dev-stack/stack.mjs up
+
+[stack] stopped proxy (pid 20988)
+[stack] stopped auth-emulator (pid 11548)
+[stack] stopped postgrest (pid 19984)
+[stack] stopped s3-emulator (pid 10792)
+[stack] stopped storage-emulator (pid 19656)
+[stack] Resetting database (drop + recreate public & auth schemas)ΓÇª
+[stack] applied supabase/migrations/20261225000100_schema.sql
+[stack] applied supabase/migrations/20261225000200_rls.sql
+[stack] applied supabase/migrations/20261226000100_phase2_files_schema.sql
+[stack] applied supabase/migrations/20261226000200_phase2_rls.sql
+[stack] applied supabase/migrations/20270101000100_messages_schema.sql
+[stack] applied supabase/migrations/20270102000100_notifications_schema.sql
+[stack] applied supabase/migrations/20270103000100_room_roles_schema.sql
+[stack] applied supabase/migrations/20270104000100_file_versions_schema.sql
+[stack] applied supabase/migrations/20270104000200_favorites_schema.sql
+[stack] applied supabase/migrations/20270104000300_recent_files_schema.sql
+[stack] applied supabase/migrations/20270105000100_workspace_dashboard_schema.sql
+[stack] applied supabase/migrations/20270105000200_sharing_comments_schema.sql
+[stack] applied supabase/migrations/20270106000100_feedback_schema.sql
+[stack] applied supabase/migrations/20270107000100_guest_access_schema.sql
+[stack] applied supabase/migrations/20270108000100_chat_table_grants.sql
+[stack] applied supabase/migrations/20270109000100_notification_preferences.sql
+[stack] Database ready: bootstrap + migrations + emulator schema applied.
+[stack] cleared local S3 and storage emulator data
+[stack] postgrest started (pid 4168) on 54323
+[stack] auth emulator started (pid 19172) on 54324
+[stack] s3 emulator started (pid 15148) on 19000
+[stack] storage emulator started (pid 11480) on 19002
+[stack] gateway proxy started (pid 10564) on 54321
+[stack] ready ΓÇö Supabase URL for .env: http://127.0.0.1:54321
+[stack] logs: C:\Users\saif4\AppData\Local\Temp\opencode\sb-local\logs
+
+> together@0.1.0 test:e2e
+> playwright test
+
+
+Running 37 tests using 1 worker
+
+node.exe : (node:8800) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+At line:1 char:1
++ & "C:\Program Files\nodejs/node.exe" "C:\Program Files\nodejs/node_mo ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ((node:8800) War... env being set.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+(Use `node --trace-warnings ...` to show where the warning was created)
+  Γ£ÿ   1 [chromium] ΓÇ║ tests\e2e\auth.spec.ts:18:3 ΓÇ║ Landing page ΓÇ║ shows the brand, hero and every section; CTAs point to the right places (15.4s)
+(node:6304) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  Γ£ô   2 [chromium] ΓÇ║ tests\e2e\auth.spec.ts:50:3 ΓÇ║ Landing page ΓÇ║ unknown URLs render the branded 404 page (2.1s)
+  Γ£ÿ   3 [chromium] ΓÇ║ tests\e2e\auth.spec.ts:61:3 ΓÇ║ Route protection ΓÇ║ protected pages redirect to login with a safe next param; APIs answer 401 JSON (14.9s)
+(node:16876) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  Γ£ô   4 [chromium] ΓÇ║ tests\e2e\auth.spec.ts:104:3 ΓÇ║ Sign up, email verification and sessions ΓÇ║ signup ΓåÆ verify via email link ΓåÆ dashboard ΓåÆ persistent session ΓåÆ sign out (19.6s)
+  Γ£ô   5 [chromium] ΓÇ║ tests\e2e\auth.spec.ts:190:3 ΓÇ║ Sign up, email verification and sessions ΓÇ║ duplicate signup is rejected with a pointer to sign in (5.9s)
+  Γ£ô   6 [chromium] ΓÇ║ tests\e2e\auth.spec.ts:205:3 ΓÇ║ Sign up, email verification and sessions ΓÇ║ the resend endpoint issues a fresh verification link and the newest link works (7.4s)
+  Γ£ÿ   7 [chromium] ΓÇ║ tests\e2e\auth.spec.ts:231:3 ΓÇ║ Sign in and sign out ΓÇ║ wrong password is rejected, right password returns to the requested page, logout ends the session (15.5s)
+(node:16424) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  Γ£ô   8 [chromium] ΓÇ║ tests\e2e\auth.spec.ts:280:3 ΓÇ║ Sign in and sign out ΓÇ║ forgot password ΓåÆ reset link ΓåÆ new password works and old password stops working (16.6s)
+  Γ£ô   9 [chromium] ΓÇ║ tests\e2e\auth.spec.ts:331:3 ΓÇ║ Sign in and sign out ΓÇ║ password reset for an unknown email gives nothing away and sends no email (2.7s)
+  Γ£ÿ  10 [chromium] ΓÇ║ tests\e2e\files.spec.ts:271:1 ΓÇ║ Shared Files manager: multi-file upload, duplicate names, search, sort, filter, views, safe previews, download retry, history (30.2s)
+(node:18008) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  Γ£ÿ  11 [chromium] ΓÇ║ tests\e2e\files.spec.ts:459:1 ΓÇ║ Large multipart upload is resumable after a network interruption and a full page reload (26.1s)
+(node:2564) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  Γ£ÿ  12 [chromium] ΓÇ║ tests\e2e\files.spec.ts:577:1 ΓÇ║ Second device downloads and ZIP work after the uploader goes offline; strangers are denied (3.3s)
+(node:8656) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  Γ£ÿ  13 [chromium] ΓÇ║ tests\e2e\files.spec.ts:774:1 ΓÇ║ Quotas and size limits are enforced server-side; only the uploader or owner can delete; deletion cleans storage (12.9s)
+(node:7916) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  Γ£ÿ  14 [chromium] ΓÇ║ tests\e2e\files.spec.ts:980:1 ΓÇ║ Maintenance pass expires old files and aborts abandoned uploads, cleaning both database and storage (3.8s)
+(node:13460) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  Γ£ô  15 [chromium] ΓÇ║ tests\e2e\responsive.spec.ts:88:5 ΓÇ║ Responsive layouts ΓÇ║ mobile (390├ù844): landing, auth pages and every app page fit without horizontal scrolling (55.9s)
+  Γ£ô  16 [chromium] ΓÇ║ tests\e2e\responsive.spec.ts:88:5 ΓÇ║ Responsive layouts ΓÇ║ tablet (820├ù1180): landing, auth pages and every app page fit without horizontal scrolling (1.1m)
+  Γ£ô  17 [chromium] ΓÇ║ tests\e2e\responsive.spec.ts:88:5 ΓÇ║ Responsive layouts ΓÇ║ desktop (1440├ù900): landing, auth pages and every app page fit without horizontal scrolling (47.1s)
+  Γ£ÿ  18 [chromium] ΓÇ║ tests\e2e\responsive.spec.ts:207:3 ΓÇ║ Responsive layouts ΓÇ║ phone navigation: landing menu and the app drawer open, navigate and close (26.0s)
+(node:14432) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  Γ£ô  19 [chromium] ΓÇ║ tests\e2e\responsive.spec.ts:275:3 ΓÇ║ Responsive layouts ΓÇ║ dark theme renders the landing page and the app in dark colours at desktop and phone widths (50.3s)
+  Γ£ô  20 [chromium] ΓÇ║ tests\e2e\rooms.spec.ts:31:3 ΓÇ║ Creating rooms ΓÇ║ dashboard ΓåÆ create room dialog ΓåÆ room page with server-generated code, invite link and QR (15.6s)
+  Γ£ô  21 [chromium] ΓÇ║ tests\e2e\rooms.spec.ts:156:3 ΓÇ║ Creating rooms ΓÇ║ /dashboard?new=1 opens the create dialog straight away; /rooms?new=1 too (8.8s)
+  Γ£ô  22 [chromium] ΓÇ║ tests\e2e\rooms.spec.ts:187:3 ΓÇ║ Joining rooms ΓÇ║ second account previews a room by code, joins it, and both accounts see the new member (17.4s)
+  Γ£ô  23 [chromium] ΓÇ║ tests\e2e\rooms.spec.ts:288:3 ΓÇ║ Joining rooms ΓÇ║ invite links: UI-created email-locked link previews, rejects other accounts, joins once, then is used up; owner revokes a link (32.6s)
+  Γ£ô  24 [chromium] ΓÇ║ tests\e2e\rooms.spec.ts:420:3 ΓÇ║ Joining rooms ΓÇ║ invalid, expired, wrong-type and unknown invitation links are rejected; a second verification email supersedes the first (13.7s)
+  Γ£ô  25 [chromium] ΓÇ║ tests\e2e\rooms.spec.ts:471:3 ΓÇ║ Leaving and deleting ΓÇ║ a member leaves from the room page; the owner still has the room (19.7s)
+  Γ£ô  26 [chromium] ΓÇ║ tests\e2e\rooms.spec.ts:524:3 ΓÇ║ Leaving and deleting ΓÇ║ owner deletes a room from My Rooms after typing its name; everything cascades (10.4s)
+  Γ£ô  27 [chromium] ΓÇ║ tests\e2e\rooms.spec.ts:571:3 ΓÇ║ Leaving and deleting ΓÇ║ owner deletes a room from the room page; the destructive button stays locked until the exact name is typed (13.4s)
+  Γ£ô  28 [chromium] ΓÇ║ tests\e2e\rooms.spec.ts:598:3 ΓÇ║ Authorization ΓÇ║ outsiders get 404 everywhere; members cannot edit, invite, revoke or delete (20.6s)
+  Γ£ô  29 [chromium] ΓÇ║ tests\e2e\settings-security.spec.ts:26:3 ΓÇ║ Settings ΓÇö profile and appearance ΓÇ║ profile: validation, save, appearance in the shell, persistence in a fresh session (10.8s)

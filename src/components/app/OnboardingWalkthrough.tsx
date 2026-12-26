@@ -1,89 +1,104 @@
-import { useEffect } from 'react';
-import { X, Loader2, Check, Mail, Users, LogOut, File, Shield, Star, Clock, Settings, Search, Trash, Heart, Mic } from 'lucide-react';
+import { useState } from 'react';
+import { Check } from 'lucide-react';
 import { cn } from '@/lib/cn';
-import { useToast } from '@/components/ui/Toast';
 
 interface OnboardingStep {
   id: string;
   title: string;
   description: string;
-  completed: boolean;
 }
 
+const STEPS: OnboardingStep[] = [
+  { id: 'welcome', title: 'Welcome to TOGETHER', description: 'Create your first room and start sharing files with friends.' },
+  { id: 'create', title: 'Create a room', description: 'Set up a private room for you and your collaborators.' },
+  { id: 'invite', title: 'Invite members', description: 'Share an invitation link or room code with friends.' },
+  { id: 'share', title: 'Upload & share files', description: 'Drag and drop files, or use resumable upload for large ones.' },
+  { id: 'chat', title: 'Chat & collaborate', description: 'Message in realtime and manage who can do what.' },
+];
+
+const STORAGE_KEY = 'together_onboarding_done';
+
+/** Dismissible first-run walkthrough. Completion persists in localStorage only. */
 export function OnboardingWalkthrough() {
-  const { toast } = useToast();
-  const [steps, setSteps] = useState<OnboardingStep[]>(() => {
-    // Check localStorage for completion status
-    const saved = localStorage.getItem('together_onboarding');
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      return parsed.steps.map((s: any) => ({ ...s, completed: s.completed ?? false }));
+  const [dismissed, setDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(STORAGE_KEY) === '1';
+    } catch {
+      return false;
     }
-    return [
-      { id: 'onboard1', title: 'Welcome to TOGETHER', description: 'Create your first room and start sharing files with friends.', completed: false },
-      { id: 'onboard2', title: 'Create a Room', description: 'Set up a private room for you and your collaborators.', completed: false },
-      { id: 'onboard3', title: 'Invite Members', description: 'Share an invitation link with friends to join your room.', completed: false },
-      { id: 'onboard4', title: 'Upload & Share Files', description: 'Drag and drop files or use TUS resumable upload.', completed: false },
-      { id: 'onboard5', title 'Chat & Collaborate', description: 'Message in realtime, star important files, and manage permissions.', completed: false },
-    ];
   });
+  const [completed, setCompleted] = useState<ReadonlySet<string>>(new Set());
 
-  useEffect(() => {
-    // Save completion status to localStorage
-    const toSave = steps.map(s => ({ ...s, completed: s.completed }));
-    localStorage.setItem('together_onboarding', JSON.stringify({ steps: toSave }));
-  }, [steps]);
+  if (dismissed) return null;
 
-  const completeStep = (id: string) => {
-    setSteps(prev =>
-      prev.map(step => (step.id === id ? { ...step, completed: true } : step))
-    );
-    toast({
-      tone: 'success',
-      title: 'Onboarding step completed',
-      description: 'Great progress!',
+  const dismiss = () => {
+    try {
+      localStorage.setItem(STORAGE_KEY, '1');
+    } catch {
+      /* storage unavailable */
+    }
+    setDismissed(true);
+  };
+
+  const toggle = (id: string) => {
+    setCompleted((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
     });
   };
 
-  // Check if all steps are complete
-  const allCompleted = steps.every(s => s.completed);
-
-  if (allCompleted) {
-    return null; // Onboarding complete, render nothing (or redirect)
-  }
+  const allDone = completed.size === STEPS.length;
 
   return (
-    <div className="min-h-screen bg-background p-4 md:p-8">
-      <div className="max-w-2xl mx-auto">
-        {/* Step indicator */}
-        <div className="grid grid-cols-5 gap-2 mb-8 py-2 {steps.map(s => s.completed ? 'bg-primary' : 'bg-secondary')}" aria-label="Progress steps" />
-
-        {/* Completed steps summary */}
-        {steps.filter(s => s.completed).map(step => (
-          <div key={step.id} className="mt-4 p-3 bg-primary-soft text-primary rounded mb-2">
-            <strong>{step.title}:</strong> {step.description}
-          </div>
+    <div className="mx-auto max-w-2xl p-4 md:p-8">
+      <div className="mb-6 grid grid-cols-5 gap-2" aria-label="Onboarding progress">
+        {STEPS.map((step) => (
+          <span
+            key={step.id}
+            className={cn('h-1.5 rounded-full', completed.has(step.id) ? 'bg-accent' : 'bg-line')}
+            aria-hidden
+          />
         ))}
-
-        {/* Current step */}
-        {!allCompleted && (
-          <div className="mt-8 p-6 bg-surface rounded-2xl border border-line">
-            <h2 className="text-xl font-bold text-ink mb-4">{steps[0].title}</h2>
-            <p className="text-[13px] text-ink-2 mb-4">{steps[0].description}</p>
-
-            <div className="space-y-4">
-              {/* Onboarding actions - simplified to just close onboarding */}
-              <button
-                onClick={() => setSteps([])}
-                className="w-full py-2 px-4 rounded-md font-medium bg-primary text-white hover:bg-primary-dark transition-colors"
-                aria-label="Skip onboarding"
-              >
-                Skip onboarding
-              </button>
-            </div>
-          </div>
-        )}
       </div>
+      <ol className="flex flex-col gap-2">
+        {STEPS.map((step) => {
+          const done = completed.has(step.id);
+          return (
+            <li key={step.id}>
+              <button
+                type="button"
+                onClick={() => toggle(step.id)}
+                aria-pressed={done}
+                className="flex w-full items-start gap-3 rounded-xl border border-line bg-surface p-4 text-left transition-colors hover:border-line-strong focus-visible:outline-2 focus-visible:outline-accent"
+              >
+                <span
+                  className={cn(
+                    'mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border',
+                    done ? 'border-accent bg-accent text-accent-ink' : 'border-line-strong text-transparent'
+                  )}
+                  aria-hidden
+                >
+                  <Check className="size-3" />
+                </span>
+                <span>
+                  <span className="block text-[14px] font-medium text-ink">{step.title}</span>
+                  <span className="mt-0.5 block text-[13px] text-ink-2">{step.description}</span>
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+      <button
+        type="button"
+        onClick={dismiss}
+        className="mt-5 w-full rounded-full bg-ink py-2.5 text-sm font-medium text-bg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-accent"
+        aria-label={allDone ? 'Finish onboarding' : 'Skip onboarding'}
+      >
+        {allDone ? 'Finish' : 'Skip onboarding'}
+      </button>
     </div>
   );
 }

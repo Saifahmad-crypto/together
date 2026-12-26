@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { cn } from '@/lib/cn';
 import { apiFetch } from '@/lib/api-client';
 import { Bell, Loader2, X } from 'lucide-react';
 import { useToast } from '@/components/ui/Toast';
@@ -125,7 +126,7 @@ export function NotificationCenter({ roomId, isMember }: NotificationCenterProps
               room_activity: 'Activity',
               system: 'Info',
             };
-            const toneMap: Record<string, 'neutral' | 'accent' | 'good'> = {
+            const toneMap: Record<string, 'neutral' | 'accent' | 'good' | 'warn'> = {
               room_invite: 'neutral',
               member_joined: 'good',
               message: 'accent',

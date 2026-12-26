@@ -1,7 +1,8 @@
-import { apiFetch } from '@/lib/api-client';
-import { Loader2, TrendingUp, LayoutGrid, List, X } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { Loader2, X } from 'lucide-react';
+import { apiFetch, errorMessage } from '@/lib/api-client';
+import { useToast } from '@/components/ui/Toast';
 import { cn } from '@/lib/cn';
-import { Toast, useToast } from '@/components/ui/Toast';
 
 interface StorageStats {
   quotaBytes: number;
@@ -11,7 +12,7 @@ interface StorageStats {
   availableMb: string | null;
   fileCount: number;
   typeDistribution: Record<string, number>;
-  largestFiles: { name: string; sizeMb: string }[];
+  largestFiles: Array<{ name: string; sizeMb: number | string }>;
 }
 
 interface StorageDashboardProps {
@@ -30,37 +31,24 @@ export function StorageDashboard({ roomId }: StorageDashboardProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    loadStats();
-  }, []);
-
-  const loadStats = async () => {
+  const loadStats = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/rooms/${roomId}/storage`, {
-        credentials: 'same-origin',
-      });
-
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.error ?? 'Failed to load storage stats');
-      }
-
-      const data = await res.json();
+      const data = await apiFetch<StorageStats>(`/api/rooms/${roomId}/storage`);
       setStats(data);
-    } catch (err: any) {
-      console.error('[storage] failed to load:', err);
-      setError(err?.message ?? 'Failed to load storage stats');
-      toast({
-        tone: 'error',
-        title: 'Failed to load storage',
-        description: 'Please try again.',
-      });
+    } catch (err) {
+      const message = errorMessage(err, 'Failed to load storage stats');
+      setError(message);
+      toast({ tone: 'error', title: 'Failed to load storage', description: 'Please try again.' });
     } finally {
       setLoading(false);
     }
-  };
+  }, [roomId, toast]);
+
+  useEffect(() => {
+    void loadStats();
+  }, [loadStats]);
 
   if (loading) {
     return (
@@ -87,55 +75,57 @@ export function StorageDashboard({ roomId }: StorageDashboardProps) {
   const { quotaBytes, usedBytes, availableBytes, usedMb, availableMb, fileCount, typeDistribution, largestFiles } = stats;
 
   return (
-    <div className="p-6 bg-surface-2/50 rounded-2xl">
-      <h2 className="text-xl font-bold text-ink mb-4">Storage Overview</h2>
+    <div className="rounded-2xl bg-surface-2/50 p-6">
+      <h2 className="mb-4 text-xl font-bold text-ink">Storage overview</h2>
 
-      <div className="grid grid-cols-2 gap-4 mb-6">
+      <div className="mb-6 grid grid-cols-2 gap-4">
         <div>
-          <p className="text-[12px] text-ink-2 uppercase tracking-wider">Quota</p>
-          <p className="text-2xl font-bold {quotaBytes > 0 ? 'text-primary' : 'text-ink-2'}">
-            {quotaBytes > 0 ? formatBytes(quotaBytes) : 'Unlimited'}
+          <p className="text-[12px] uppercase tracking-wider text-ink-2">Quota</p>
+          <p className={cn('text-2xl font-bold', quotaBytes > 0 ? 'text-accent-strong' : 'text-ink-2')}>
+            {quotaBytes > 0 ? formatBytes(quotaBytes) : 'Server default'}
           </p>
         </div>
         <div>
-          <p className="text-[12px] text-ink-2 uppercase tracking-wider">Used</p>
-          <p className="text-2xl font-bold text-primary">
-            {usedMb} / {quotaBytes > 0 ? formatBytes(quotaBytes) : 'Unlimited'}
+          <p className="text-[12px] uppercase tracking-wider text-ink-2">Used</p>
+          <p className="text-2xl font-bold text-accent-strong">
+            {formatBytes(usedBytes)} ({usedMb} MB)
           </p>
         </div>
       </div>
 
-      {quotaBytes > 0 && availableBytes !== null && (
+      {quotaBytes > 0 && availableBytes !== null ? (
         <div className="mb-4">
-          <p className="text-[12px] text-ink-2 uppercase tracking-wider">Available</p>
-          <p className="text-lg font-medium {availableMb >= 0 ? 'text-good' : 'text-warn'}">
-            {availableMb >= 0 ? formatBytes(availableBytes) : 'Over quota'}
+          <p className="text-[12px] uppercase tracking-wider text-ink-2">Available</p>
+          <p className={cn('text-lg font-medium', availableBytes >= 0 ? 'text-good' : 'text-warn')}>
+            {availableBytes >= 0 ? `${formatBytes(availableBytes)} (${availableMb} MB)` : 'Over quota'}
           </p>
         </div>
-      )}
+      ) : null}
 
-      <div className="grid grid-cols-2 gap-3 mb-6">
+      <div className="mb-6 grid grid-cols-2 gap-3">
         <div>
-          <p className="text-[12px] text-ink-2 uppercase tracking-wider">Files</p>
-          <p className="text-2xl font-bold">{fileCount}</p>
+          <p className="text-[12px] uppercase tracking-wider text-ink-2">Files</p>
+          <p className="text-2xl font-bold text-ink">{fileCount}</p>
         </div>
         <div>
-          <p className="text-[12px] text-ink-2 uppercase tracking-wider">Types</p>
-          <p className="text-2xl font-bold">{Object.keys(typeDistribution).length}</p>
+          <p className="text-[12px] uppercase tracking-wider text-ink-2">Types</p>
+          <p className="text-2xl font-bold text-ink">{Object.keys(typeDistribution).length}</p>
         </div>
       </div>
 
-      <div className="mt-4">
-        <p className="text-[12px] text-ink-2 uppercase tracking-wider">Largest files</p>
-        <div className="grid grid-cols-2 gap-2 text-[10px]">
-          {largestFiles.map((f, i) => (
-            <div key={i} className="flex items-center justify-between">
-              <span className="truncate w-32">{f.name}</span>
-              <span>{f.sizeMb} MB</span>
-            </div>
-          ))}
+      {largestFiles.length > 0 ? (
+        <div className="mt-4">
+          <p className="text-[12px] uppercase tracking-wider text-ink-2">Largest files</p>
+          <div className="mt-2 grid grid-cols-2 gap-2 text-[11px] text-ink-2">
+            {largestFiles.map((f) => (
+              <div key={f.name} className="flex items-center justify-between gap-2">
+                <span className="w-32 truncate">{f.name}</span>
+                <span>{f.sizeMb} MB</span>
+              </div>
+            ))}
+          </div>
         </div>
-      </div>
+      ) : null}
     </div>
   );
 }

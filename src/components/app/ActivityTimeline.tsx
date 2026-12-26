@@ -41,11 +41,11 @@ export function ActivityTimeline({ roomId, isMember }: ActivityTimelineProps) {
         throw new Error(errData.error ?? 'Failed to load activity');
       }
 
-      const data = await res.json();
-      setEvents(data.events ?? []);
-    } catch (err: any) {
+      const payload = (await res.json()) as { data?: { events?: ActivityEvent[] }; events?: ActivityEvent[] };
+      setEvents(payload.data?.events ?? payload.events ?? []);
+    } catch (err) {
       console.error('[activity] failed to load:', err);
-      setError(err?.message ?? 'Failed to load activity');
+      setError(err instanceof Error ? err.message : 'Failed to load activity');
     } finally {
       setLoading(false);
     }

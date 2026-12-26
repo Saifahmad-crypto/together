@@ -28,7 +28,7 @@ async function checkRoomMember(admin: ReturnType<typeof createAdminClient>, room
  */
 export const POST: APIRoute = apiHandler(async (context) => {
   const user = await requireUser(context);
-  const { roomId, content } = await readJsonBody(context.request);
+  const { roomId, content } = (await readJsonBody(context.request)) as { roomId?: string; content?: string };
 
   if (!roomId || !content?.trim()) {
     throw new ApiError(400, 'VALIDATION_ERROR', 'Room ID and content are required.');
@@ -62,7 +62,7 @@ export const POST: APIRoute = apiHandler(async (context) => {
     .single();
 
   if (error) {
-    throw new ApiError(500, 'STORAGE_ERROR', 'Failed to save message.', { error: error.message });
+    throw new ApiError(500, 'STORAGE_ERROR', 'Failed to save message.');
   }
 
   // Broadcast the new message via Realtime so all room members see it instantly
@@ -97,11 +97,10 @@ export const GET: APIRoute = apiHandler(async (context) => {
     throw new ApiError(403, 'DELETE_FORBIDDEN', 'You are not a member of this room.');
   }
 
-  // Build the query: get messages for this room, ordered by created_at desc
-  // RLS will filter to only show messages the user is authorized to see (room members)
+  // Membership was verified above; fetch with the sender's public profile summary.
   let query = admin
     .from('messages')
-    .select('id, sender_id, content, created_at')
+    .select('id, sender_id, content, created_at, sender:profiles!messages_sender_id_fkey(display_name, avatar_url, avatar_color)')
     .eq('room_id', roomId)
     .order('created_at', { ascending: false });
 
@@ -112,15 +111,25 @@ export const GET: APIRoute = apiHandler(async (context) => {
   const { data, error } = await query.limit(limit);
 
   if (error) {
-    throw new ApiError(500, 'STORAGE_ERROR', 'Failed to load messages.', { error: error.message });
+    throw new ApiError(500, 'STORAGE_ERROR', 'Failed to load messages.');
   }
 
   // Return messages ordered oldest-first so the client can append them
-  const messages = (data ?? []).map((m: any) => ({
+  interface MessageRow {
+    id: string;
+    sender_id: string;
+    content: string;
+    created_at: string;
+    sender: { display_name: string | null; avatar_url: string | null; avatar_color: string | null } | null;
+  }
+  const messages = ((data ?? []) as unknown as MessageRow[]).map((m) => ({
     id: m.id,
     senderId: m.sender_id,
     content: m.content,
     createdAt: m.created_at,
+    profileName: m.sender?.display_name ?? null,
+    avatarUrl: m.sender?.avatar_url ?? null,
+    avatarColor: m.sender?.avatar_color ?? null,
   })).reverse(); // oldest first
 
   return jsonResponse({

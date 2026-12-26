@@ -21,6 +21,28 @@ const DEFAULT_PART_SIZE = 6 * MB;
 const MAX_FILE_SIZE = 50 * MB;
 const MIN_PART_SIZE = 5 * MB;
 
+function clampInt(raw: string | undefined, fallback: number, min: number, max: number): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.floor(n)));
+}
+
+/** MIME types safe to serve inline from a private bucket via signed URL. */
+function isSafeInlineMime(mimeType: string): boolean {
+  const m = mimeType.toLowerCase();
+  return (
+    m === 'application/pdf' ||
+    m === 'text/plain' ||
+    m === 'image/png' ||
+    m === 'image/jpeg' ||
+    m === 'image/gif' ||
+    m === 'image/webp' ||
+    m === 'video/mp4' ||
+    m === 'video/webm' ||
+    m.startsWith('audio/')
+  );
+}
+
 /** Read file config from environment variables. */
 function getFileConfig() {
   const partSizeBytes = Math.max(
@@ -43,6 +65,9 @@ function getFileConfig() {
     roomQuotaBytes: Number(process.env.FILES_ROOM_QUOTA_BYTES || 512 * MB),
     sessionTtlHours: Number(process.env.FILES_SESSION_TTL_HOURS || 24),
     defaultExpiryDays: Number(process.env.FILES_DEFAULT_EXPIRY_DAYS || 30),
+    uploadUrlTtlSeconds: clampInt(process.env.FILES_UPLOAD_URL_TTL_SECONDS, 900, 30, 3600),
+    downloadUrlTtlSeconds: clampInt(process.env.FILES_DOWNLOAD_URL_TTL_SECONDS, 120, 15, 900),
+    previewUrlTtlSeconds: clampInt(process.env.FILES_PREVIEW_URL_TTL_SECONDS, 300, 15, 900),
   };
 }
 
@@ -62,13 +87,14 @@ async function objectExists(key: string): Promise<boolean> {
 async function signSingleUploadUrl(
   storageKey: string,
   mimeType: string,
-  expiresIn: number,
+  _expiresIn: number,
 ): Promise<{ uploadUrl: string; token: string; uploadId: string }> {
+  void mimeType;
   const admin = createAdminClient();
   const bucket = getBucket();
-  const uploadResult = await admin.storage.from(bucket).createSignedUploadUrl(storageKey, {
-    expiresIn,
-  });
+  // Current Supabase Storage SDK: signed upload URLs are token-based and take
+  // no expiresIn option (only { upsert }); the constant is kept for call-site compat.
+  const uploadResult = await admin.storage.from(bucket).createSignedUploadUrl(storageKey);
   const token = uploadResult.data?.token || '';
   const signedUrl = uploadResult.data?.signedUrl || '';
   return {
@@ -135,7 +161,7 @@ async function headObject(storageKey: string): Promise<{ sizeBytes: number; mime
     const bucket = getBucket();
     const res = await admin.storage.from(bucket).info(storageKey);
     const size = Number(res.data?.size ?? 0);
-    const mime = (res.data?.mimeType ?? '').toLowerCase();
+    const mime = (res.data?.contentType ?? res.data?.metadata?.mimetype ?? '').toLowerCase();
     const etag = normalizeEtag(res.data?.etag ?? '');
     if (size === 0) return null;
     return { sizeBytes: size, mimeType: mime, etag };
@@ -162,20 +188,18 @@ async function signDownloadUrl(params: {
 }): Promise<string> {
   const admin = createAdminClient();
   const bucket = getBucket();
-  const safeInline = params.mode === 'inline' && isSafeInlineMime(params.mimeType);
-  const responseContentType = safeInline
-    ? params.mimeType === 'text/plain'
-      ? 'text/plain; charset=utf-8'
-      : params.mimeType
-    : isSafeInlineMime(params.mimeType)
-      ? params.mimeType
-      : 'application/octet-stream';
+  // Unsafe types (HTML/SVG/scripts) are never served inline, even with a
+  // signed URL: they fall back to attachment disposition.
+  const inline = params.mode === 'inline' && isSafeInlineMime(params.mimeType);
 
   try {
     const result = await admin.storage.from(bucket).createSignedUrl(params.storageKey, params.expiresIn, {
-      download: params.mode === 'attachment',
+      download: !inline,
     });
-    return result;
+    if (result.error || !result.data?.signedUrl) {
+      throw new Error('STORAGE_ERROR: File storage did not respond as expected.');
+    }
+    return result.data.signedUrl;
   } catch {
     throw new Error('STORAGE_ERROR: File storage did not respond as expected.');
   }
@@ -187,11 +211,12 @@ async function getObjectStream(storageKey: string): Promise<{ body: import('node
     const admin = createAdminClient();
     const bucket = getBucket();
     const res = await admin.storage.from(bucket).download(storageKey);
-    if (!res.data?.body) return null;
-    const readable = require('node:stream').Readable.from(res.data.body);
+    if (!res.data) return null;
+    const { Readable } = await import('node:stream');
+    const readable = Readable.from(Buffer.from(await res.data.arrayBuffer()));
     return {
       body: readable,
-      sizeBytes: Number(res.data?.size ?? 0),
+      sizeBytes: res.data.size,
     };
   } catch {
     return null;
@@ -204,7 +229,7 @@ function getBucket(): string {
 }
 
 /** Check if storage is configured. */
-async function isStorageConfigured(): boolean {
+function isStorageConfigured(): boolean {
   try {
     getFileConfig();
     return true;

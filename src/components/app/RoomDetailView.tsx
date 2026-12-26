@@ -32,6 +32,7 @@ import { QrCode } from '@/components/ui/QrCode';
 import { ToastProvider, useToast } from '@/components/ui/Toast';
 import { FormBanner } from '@/components/auth/GoogleButton';
 import { ActivityFeed } from './ActivityFeed';
+import { ChatSection } from './ChatSection';
 import { RoleBadge } from './RoomCard';
 import { SharedFilesSection } from '@/components/files/SharedFilesSection';
 import { ActivityTimeline } from './ActivityTimeline';
@@ -1025,9 +1026,11 @@ function RoomDetailInner({ roomId, justCreated, justJoined }: { roomId: string; 
               </p>
             )}
             {/* Chat section — visible to all members */}
-            {isMember ? (
-              <ChatSection roomId={detail.id} isMember={detail.role === 'owner'} />
-            ) : null}
+            <ChatSection
+              roomId={detail.id}
+              isMember
+              currentUserId={detail.members.find((m) => m.isYou)?.id}
+            />
           </section>
         </div>
       </div>

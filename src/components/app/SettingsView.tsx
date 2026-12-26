@@ -24,6 +24,7 @@ import { ToastProvider, useToast } from '@/components/ui/Toast';
 import { FormBanner } from '@/components/auth/GoogleButton';
 import { ApiRequestError, apiFetch, errorMessage } from '@/lib/api-client';
 import { setFlash } from '@/lib/flash';
+import { NotificationPreferences } from './NotificationPreferences';
 import { AVATAR_PALETTE } from '@/lib/format';
 import { setThemePreference } from '@/lib/theme';
 import { AVATAR_COLORS, type AvatarColor, type Profile, type ThemePreference } from '@/lib/types';
@@ -181,7 +182,7 @@ function SettingsInner() {
           <AccountSection profile={profile} />
           <SessionSection />
           <DangerSection />
-          <NotificationPreferences profile={profile} />
+          <NotificationPreferences />
         </div>
       </div>
     </div>

@@ -6,6 +6,9 @@ export interface Message {
   senderId: string;
   content: string;
   createdAt: string;
+  profileName?: string | null;
+  avatarUrl?: string | null;
+  avatarColor?: import('@/lib/types').AvatarColor;
 }
 
 export interface ChatTyping {
@@ -25,6 +28,13 @@ interface RawMessage {
   content: string;
   created_at: string;
   createdAt?: string;
+  profileName?: string | null;
+  avatarUrl?: string | null;
+  avatarColor?: import('@/lib/types').AvatarColor;
+  profile_name?: string | null;
+  avatar_url?: string | null;
+  avatar_color?: import('@/lib/types').AvatarColor;
+  sender?: { display_name?: string | null; avatar_url?: string | null; avatar_color?: import('@/lib/types').AvatarColor } | null;
 }
 
 function mapMessage(m: RawMessage): Message {
@@ -33,6 +43,9 @@ function mapMessage(m: RawMessage): Message {
     senderId: m.sender_id ?? m.senderId ?? '',
     content: m.content,
     createdAt: m.created_at ?? m.createdAt ?? '',
+    profileName: m.profileName ?? m.profile_name ?? m.sender?.display_name ?? null,
+    avatarUrl: m.avatarUrl ?? m.avatar_url ?? m.sender?.avatar_url ?? null,
+    avatarColor: m.avatarColor ?? m.avatar_color ?? m.sender?.avatar_color,
   };
 }
 

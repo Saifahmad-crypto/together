@@ -1,52 +1,53 @@
 import type { APIRoute } from 'astro';
-import { apiHandler, jsonResponse, readJsonBody } from '@/lib/server/http';
+import { apiHandler, jsonResponse, methodNotAllowed } from '@/lib/server/http';
 import { requireUser } from '@/lib/server/auth';
 import { createAdminClient } from '@/lib/server/supabase';
 import { ApiError } from '@/lib/server/http';
 
 export const prerender = false;
 
-/** GET /api/rooms/:roomId/activity — get recent activity events for a room. */
+interface ActivityRow {
+  id: number;
+  actor_name: string;
+  type: string;
+  detail: Record<string, unknown>;
+  created_at: string;
+}
+
+/** GET /api/rooms/:id/activity — recent activity events for a room (members only). */
 export const GET: APIRoute = apiHandler(async (context) => {
   const user = await requireUser(context);
-  const { roomId } = context.params;
+  const roomId = context.params.id ?? '';
   const admin = createAdminClient();
 
-  const { searchParams } = new URL(context.request.url);
-  const limit = Number(searchParams.get('limit')) || 30;
+  const limit = Math.min(100, Math.max(1, Number(new URL(context.request.url).searchParams.get('limit')) || 30));
 
-  // Check the user is a member of the room
   const { data: membership } = await admin
     .from('room_members')
     .select('role')
     .eq('room_id', roomId)
     .eq('user_id', user.id)
-    .single();
-
+    .maybeSingle();
   if (!membership) {
     throw new ApiError(403, 'DELETE_FORBIDDEN', 'You are not a member of this room.');
   }
 
-  // Build the query: get activity events for this room, ordered by created_at desc
-  let query = admin
+  const { data, error } = await admin
     .from('room_activity')
-    .select('id, actor_id, type, detail, created_at')
+    .select('id, actor_name, type, detail, created_at')
     .eq('room_id', roomId)
     .order('created_at', { ascending: false })
     .limit(limit);
 
-  const { data, error } = await query;
-
   if (error) {
-    throw new ApiError(500, 'STORAGE_ERROR', 'Failed to load activity.', { error: error.message });
+    throw new ApiError(500, 'STORAGE_ERROR', 'Failed to load activity.');
   }
 
-  // Format the events for the UI
-  const events = (data ?? []).map((a: any) => ({
+  const events = ((data ?? []) as ActivityRow[]).map((a) => ({
     id: a.id,
     type: a.type,
     actor_name: a.actor_name ?? 'Someone',
-    room_id: a.room_id,
+    room_id: roomId,
     created_at: a.created_at,
     detail: a.detail,
   }));

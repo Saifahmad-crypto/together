@@ -564,7 +564,7 @@ export async function initUpload(
       const partNumbers = Array.from({ length: partCount ?? 0 }, (_, index) => index + 1);
       partUrls = await signPartUploadUrls(reservation.storage_key, r2UploadId, partNumbers, config.uploadUrlTtlSeconds);
     } else {
-      uploadUrl = await signSingleUploadUrl(reservation.storage_key, mimeType, config.uploadUrlTtlSeconds);
+      uploadUrl = (await signSingleUploadUrl(reservation.storage_key, mimeType, config.uploadUrlTtlSeconds)).uploadUrl;
     }
 
     return {
@@ -630,7 +630,7 @@ async function buildSessionState(
   let partUrls: PresignedPartUrl[] = [];
   if (options.withUrls && session.status === 'active' && !isExpired(session.expires_at)) {
     if (session.upload_mode === 'single') {
-      uploadUrl = await signSingleUploadUrl(file.storage_key, file.mime_type, config.uploadUrlTtlSeconds);
+      uploadUrl = (await signSingleUploadUrl(file.storage_key, file.mime_type, config.uploadUrlTtlSeconds)).uploadUrl;
     } else if (session.r2_upload_id) {
       partUrls = await signPartUploadUrls(file.storage_key, session.r2_upload_id, partNumbers, config.uploadUrlTtlSeconds);
     }
@@ -878,10 +878,11 @@ export async function completeUpload(admin: SupabaseClient, user: User, sessionI
     multipart_upload_id: null,
     completed_at: completed.uploaded_at,
   };
+  const actorName = file.uploader_name || (await getActorName(admin, user));
   await logActivity(admin, {
     roomId: file.room_id,
     actorId: user.id,
-    actorName: file.uploader_name || (await getActorName(admin, user)),
+    actorName,
     type: 'file_uploaded',
     detail: { fileId: file.id, name: readyFile.name, sizeBytes: actualSize, category: file.category },
   });
@@ -1297,10 +1298,11 @@ export async function deleteFile(admin: SupabaseClient, user: User, fileId: stri
         status: 'pending',
       });
       if (jobError) throw jobError;
+      const actorName = await getActorName(admin, user);
       await logActivity(admin, {
         roomId: file.room_id,
         actorId: user.id,
-        actorName: await getActorName(admin, user),
+        actorName,
         type: 'file_deleted',
         detail: { fileId: file.id, name: file.name },
       });

@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react';
 import { apiFetch } from '@/lib/api-client';
 import { Loader2, X } from 'lucide-react';
 import { useToast } from '@/components/ui/Toast';
-import { MemberRow } from '@/components/ui/MemberRow';
+import { MemberRow, type MemberRole } from '@/components/ui/MemberRow';
 
 interface Member {
-  role: 'owner' | 'admin' | 'member';
+  id: string;
+  role: MemberRole;
   displayName: string;
   avatarUrl: string | null;
   avatarColor: string;
@@ -58,7 +59,7 @@ export function MembersView({ roomId }: MembersViewProps) {
     }
   };
 
-  const handleRoleChange = async (userId: string, newRole: 'owner' | 'admin' | 'member') => {
+  const handleRoleChange = async (userId: string, newRole: MemberRole) => {
     try {
       await fetch(`/api/rooms/${roomId}/members/${userId}/role`, {
         method: 'PATCH',
@@ -66,20 +67,18 @@ export function MembersView({ roomId }: MembersViewProps) {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ role: newRole }),
       });
-      setMembers(
-        members.map((m) => (m.isYou ? { ...m, role: newRole } : m))
-      );
+      setMembers(members.map((m) => (m.id === userId ? { ...m, role: newRole } : m)));
       toast({
         tone: 'success',
         title: 'Role updated',
         description: 'Member role has been updated.',
       });
-    } catch (err: any) {
+    } catch (err) {
       console.error('[members] failed to change role:', err);
       toast({
         tone: 'error',
         title: 'Failed to update role',
-        description: err?.message ?? 'Please try again.',
+        description: err instanceof Error ? err.message : 'Please try again.',
       });
     }
   };
@@ -95,19 +94,19 @@ export function MembersView({ roomId }: MembersViewProps) {
         method: 'DELETE',
         credentials: 'same-origin',
       });
-      setMembers(members.filter((m) => !m.isYou));
+      setMembers(members.filter((m) => m.id !== showRemoveDialog.userId));
       setShowRemoveDialog(null);
       toast({
         tone: 'success',
         title: 'Member removed',
         description: 'The member has been removed from the room.',
       });
-    } catch (err: any) {
+    } catch (err) {
       console.error('[members] failed to remove member:', err);
       toast({
         tone: 'error',
         title: 'Failed to remove member',
-        description: err?.message ?? 'Please try again.',
+        description: err instanceof Error ? err.message : 'Please try again.',
       });
     } finally {
       setShowRemoveDialog(null);
@@ -154,8 +153,8 @@ export function MembersView({ roomId }: MembersViewProps) {
           isYou={member.isYou}
           canPromote={member.role === 'owner' || member.role === 'admin'}
           canRemove={member.role !== 'owner' && !member.isYou}
-          onRoleChange={(newRole) => handleRoleChange(member.isYou ? 'current-user' : '', newRole)}
-          onRemove={() => handleRemoveMember(member.isYou ? 'current-user' : '', member.displayName)}
+          onRoleChange={(newRole) => void handleRoleChange(member.id, newRole)}
+          onRemove={() => void handleRemoveMember(member.id, member.displayName)}
         />
       ))}
     </div>
