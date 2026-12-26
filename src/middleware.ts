@@ -1,6 +1,7 @@
 import { defineMiddleware } from 'astro:middleware';
 import { createRequestClient } from '@/lib/server/supabase';
 import { safeNextPath } from '@/lib/navigation';
+import { getGuestSession, isGuestUser } from '@/lib/server/guest';
 
 /** Pages that require an authenticated session. */
 const PROTECTED_PREFIXES = ['/dashboard', '/rooms', '/settings', '/join', '/reset-password', '/notifications', '/profile'];
@@ -38,6 +39,21 @@ export const onRequest = defineMiddleware(async (context, next) => {
   } catch (error) {
     console.warn('[middleware] session check failed:', error instanceof Error ? error.message : error);
   }
+  // Guest identities are real auth users flagged in metadata; validate them
+  // against the server-side guest_sessions record (expiry/revocation).
+  let guestExpired = false;
+  if (user && isGuestUser(user)) {
+    try {
+      const gs = await getGuestSession(user.id);
+      if (!gs.valid) {
+        guestExpired = true;
+        user = null;
+      }
+    } catch {
+      guestExpired = true;
+      user = null;
+    }
+  }
   context.locals.user = user;
 
   // API routes enforce their own auth and always answer with JSON (401), so
@@ -58,6 +74,13 @@ export const onRequest = defineMiddleware(async (context, next) => {
         return context.redirect('/forgot-password?notice=link-expired', 303);
       }
       const target = `${pathname}${search}`;
+      // Guest-first: room creation/joining and room pages offer a guest identity
+      // instead of forcing registration. Expired guests get a recovery notice.
+      const isRoomPath = pathname === '/join' || pathname.startsWith('/rooms');
+      if (isRoomPath) {
+        const notice = guestExpired ? '&notice=guest-expired' : '';
+        return context.redirect(`/guest?next=${encodeURIComponent(target)}${notice}`, 303);
+      }
       return context.redirect(`/login?next=${encodeURIComponent(target)}`, 303);
     }
     const response = await next();
@@ -65,7 +88,9 @@ export const onRequest = defineMiddleware(async (context, next) => {
     return response;
   }
 
-  if (user && GUEST_ONLY_PATHS.has(pathname)) {
+  // Guests may visit signup/login (account conversion path) — only bounce
+  // fully registered users away from auth pages.
+  if (user && !isGuestUser(user) && GUEST_ONLY_PATHS.has(pathname)) {
     const nextParam = context.url.searchParams.get('next');
     return context.redirect(safeNextPath(nextParam, '/dashboard'), 303);
   }

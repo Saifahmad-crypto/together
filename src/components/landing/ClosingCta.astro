@@ -6,7 +6,7 @@ interface Props {
 }
 
 const { isAuthed } = Astro.props;
-const primaryHref = isAuthed ? '/dashboard?new=1' : '/signup';
+const primaryHref = isAuthed ? '/dashboard?new=1' : '/rooms/create';
 ---
 
 <section class="pb-24 sm:pb-32">

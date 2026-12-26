@@ -1,0 +1,18 @@
+---
+import AuthLayout from '@/layouts/AuthLayout.astro';
+import { GuestForm } from '@/components/auth/GuestForm';
+import { getUserTheme } from '@/lib/server/theme';
+
+const userTheme = await getUserTheme(Astro.locals);
+const next = Astro.url.searchParams.get('next')?.trim() || null;
+---
+
+<AuthLayout
+  title="Continue as guest — TOGETHER"
+  heading="No account needed."
+  subheading="Pick a display name and create or join a room straight away. You can create a free account later to keep your rooms."
+  panel="join"
+  userTheme={userTheme}
+>
+  <GuestForm client:load />
+</AuthLayout>

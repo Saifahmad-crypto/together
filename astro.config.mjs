@@ -68,6 +68,14 @@ export default defineConfig({
       FILES_DEFAULT_EXPIRY_DAYS: envField.string({ context: 'server', access: 'secret', optional: true, default: '30' }),
       // Shared secret for the maintenance endpoint (Vercel Cron / scheduler).
       MAINTENANCE_SECRET: envField.string({ context: 'server', access: 'secret', optional: true, default: '' }),
+
+      // ----- Guest-first access (Phase 14) -----
+      // Hours a guest session stays valid (default 24).
+      GUEST_SESSION_HOURS: envField.string({ context: 'server', access: 'secret', optional: true, default: '24' }),
+      // Max rooms a single guest identity may create (default 3; 0 = unlimited).
+      GUEST_MAX_ROOMS_CREATED: envField.string({ context: 'server', access: 'secret', optional: true, default: '3' }),
+      // Max rooms a single guest identity may join (default 10; 0 = unlimited).
+      GUEST_MAX_ROOMS_JOINED: envField.string({ context: 'server', access: 'secret', optional: true, default: '10' }),
     },
   },
 });

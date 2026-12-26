@@ -4,6 +4,7 @@ import { requireUser } from '@/lib/server/auth';
 import { createAdminClient } from '@/lib/server/supabase';
 import { createRoom, getMyRooms } from '@/lib/server/rooms';
 import { createRoomSchema } from '@/lib/server/validation';
+import { assertGuestCanCreateRoom, noteGuestRoomCreated } from '@/lib/server/guest';
 
 export const prerender = false;
 
@@ -18,8 +19,10 @@ export const GET: APIRoute = apiHandler(async (context) => {
 export const POST: APIRoute = apiHandler(async (context) => {
   const user = await requireUser(context);
   const input = createRoomSchema.parse(await readJsonBody(context.request));
+  await assertGuestCanCreateRoom(user);
   const admin = createAdminClient();
   const result = await createRoom(admin, user, { name: input.name, description: input.description ?? null }, context.request);
+  await noteGuestRoomCreated(user);
   return jsonResponse(result, { status: 201 });
 });
 

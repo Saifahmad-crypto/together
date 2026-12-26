@@ -577,6 +577,22 @@ async function handleAdmin(req, res, url, pathname) {
   if (!(await isServiceRequest(req))) {
     return sendFailure(res, failure(403, 'not_admin', 'User not allowed'));
   }
+  // POST /auth/v1/admin/users — create a confirmed user (used by guest sessions).
+  if (req.method === 'POST' && /^\/auth\/v1\/admin\/users\/?$/.test(pathname)) {
+    const body = await readJson(req);
+    const email = normalizeEmail(body.email);
+    const password = typeof body.password === 'string' ? body.password : '';
+    const meta = body.user_metadata && typeof body.user_metadata === 'object' ? body.user_metadata : {};
+    if (!EMAIL_RE.test(email)) return sendFailure(res, failure(400, 'validation_failed', 'Invalid email'));
+    if (password.length < 8) return sendFailure(res, failure(422, 'weak_password', 'Password should be at least 8 characters.'));
+    if (await findUserByEmail(pool, email)) return sendFailure(res, failure(422, 'user_already_exists', 'User already registered'));
+    const inserted = await pool.query(
+      `insert into auth.users (email, encrypted_password, email_confirmed_at, raw_user_meta_data, app_metadata, created_at, updated_at)
+       values ($1, $2, now(), $3::jsonb, $4::jsonb, now(), now()) returning *`,
+      [email, hashPassword(password), JSON.stringify(meta), JSON.stringify({ provider: 'email', providers: ['email'] })],
+    );
+    return json(res, 200, toUser(inserted.rows[0]));
+  }
   const match = /^\/auth\/v1\/admin\/users\/([0-9a-f-]{36})$/i.exec(pathname);
   if (!match) return sendFailure(res, failure(404, 'not_found', 'User not found'));
   const id = match[1];

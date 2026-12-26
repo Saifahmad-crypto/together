@@ -6,7 +6,7 @@ interface Props {
 }
 
 const { isAuthed } = Astro.props;
-const createHref = isAuthed ? '/dashboard?new=1' : '/signup';
+const createHref = isAuthed ? '/dashboard?new=1' : '/rooms/create';
 
 // Decorative QR-like tile for the floating invite card (not a real code).
 const qrPattern = [
@@ -79,6 +79,15 @@ const proofPoints = ['Private by default', 'Works on every device', 'No app to i
             Join a room
           </a>
         </div>
+
+        {!isAuthed ? (
+          <p class="mt-4 animate-rise text-[13px] text-ink-2 [animation-delay:240ms]">
+            No account needed to start. Prefer one?{' '}
+            <a href="/login" class="font-medium text-ink underline decoration-line-strong underline-offset-4 transition-colors hover:text-accent">Sign in</a>
+            {' · '}
+            <a href="/signup" class="font-medium text-ink underline decoration-line-strong underline-offset-4 transition-colors hover:text-accent">Create account</a>
+          </p>
+        ) : null}
 
         <ul class="mt-8 flex animate-rise flex-wrap gap-x-6 gap-y-2.5 [animation-delay:280ms]">
           {

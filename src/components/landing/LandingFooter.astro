@@ -52,7 +52,7 @@ const year = new Date().getFullYear();
           <p class="eyebrow text-[10px]">Rooms</p>
           <ul class="mt-4 space-y-2.5 text-[13.5px]">
             <li><a href="/join" class="text-ink-2 transition-colors hover:text-ink">Join with a code</a></li>
-            <li><a href={isAuthed ? '/dashboard?new=1' : '/signup'} class="text-ink-2 transition-colors hover:text-ink">Create a room</a></li>
+            <li><a href={isAuthed ? '/dashboard?new=1' : '/rooms/create'} class="text-ink-2 transition-colors hover:text-ink">Create a room</a></li>
             <li><a href="/dashboard" class="text-ink-2 transition-colors hover:text-ink">My rooms</a></li>
           </ul>
         </div>

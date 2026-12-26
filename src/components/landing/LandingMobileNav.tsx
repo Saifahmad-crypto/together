@@ -80,11 +80,17 @@ export function LandingMobileNav({ isAuthed }: { isAuthed: boolean }) {
               ) : (
                 <>
                   <a
-                    href="/signup"
+                    href="/rooms/create"
                     className="inline-flex h-12 items-center justify-center gap-2 rounded-full bg-accent px-5 text-[15px] font-medium text-accent-ink"
                   >
                     Create a room
                     <ArrowUpRight className="size-4" aria-hidden />
+                  </a>
+                  <a
+                    href="/signup"
+                    className="inline-flex h-12 items-center justify-center gap-2 rounded-full border border-line-strong px-5 text-[15px] font-medium text-ink"
+                  >
+                    Create account
                   </a>
                   <a
                     href="/login"
