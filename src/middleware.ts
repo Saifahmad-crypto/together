@@ -3,7 +3,7 @@ import { createRequestClient } from '@/lib/server/supabase';
 import { safeNextPath } from '@/lib/navigation';
 
 /** Pages that require an authenticated session. */
-const PROTECTED_PREFIXES = ['/dashboard', '/rooms', '/settings', '/join', '/reset-password'];
+const PROTECTED_PREFIXES = ['/dashboard', '/rooms', '/settings', '/join', '/reset-password', '/notifications', '/profile'];
 /** Pages that make no sense once you're signed in. */
 const GUEST_ONLY_PATHS = new Set(['/login', '/signup', '/forgot-password']);
 

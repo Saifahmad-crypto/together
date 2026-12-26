@@ -1,0 +1,5 @@
+---
+// Canonical join URL lives at /join (existing links/codes point there).
+// /rooms/join is kept as a permanent-style redirect so both URLs work.
+return Astro.redirect(`/join${Astro.url.search}`, 302);
+---

@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
 import { apiFetch } from '@/lib/api-client';
 import { Loader2, X } from 'lucide-react';
-import { Toggle } from '@/components/ui/Toggle';
-import { Toast, useToast } from '@/components/ui/Toast';
+import { useToast } from '@/components/ui/Toast';
 import { MemberRow } from '@/components/ui/MemberRow';
 
 interface Member {

@@ -9,6 +9,7 @@ import {
   Plus,
   Search,
   Settings,
+  Bell,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -20,7 +21,7 @@ import { CommandPalette } from '@/components/ui/CommandPalette';
 import { cn } from '@/lib/cn';
 import type { AvatarColor } from '@/lib/types';
 
-export type ShellSection = 'dashboard' | 'rooms' | 'join' | 'settings';
+export type ShellSection = 'dashboard' | 'rooms' | 'join' | 'settings' | 'notifications';
 
 export interface ShellUser {
   displayName: string;
@@ -34,6 +35,7 @@ const NAV: Array<{ section: ShellSection; href: string; label: string; icon: typ
   { section: 'dashboard', href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, hint: 'Your overview' },
   { section: 'rooms', href: '/rooms', label: 'My rooms', icon: FolderOpen, hint: 'Rooms you own or joined' },
   { section: 'join', href: '/join', label: 'Join a room', icon: UserPlus, hint: 'Enter a code or invitation link' },
+  { section: 'notifications', href: '/notifications', label: 'Notifications', icon: Bell, hint: 'Invitations and room activity' },
   { section: 'settings', href: '/settings', label: 'Settings', icon: Settings, hint: 'Profile and account' },
 ];
 

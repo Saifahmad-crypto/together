@@ -114,7 +114,7 @@ function DetailSkeleton() {
 // Edit room dialog (owner)
 // ---------------------------------------------------------------------------
 
-function EditRoomDialog({
+export function EditRoomDialog({
   room,
   open,
   onClose,

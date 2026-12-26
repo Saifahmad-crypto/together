@@ -82,10 +82,20 @@ export const POST: APIRoute = apiHandler(async (context) => {
 export const GET: APIRoute = apiHandler(async (context) => {
   const user = await requireUser(context);
   const { searchParams } = new URL(context.request.url);
-  const cursor = searchParams.get('cursor') || undefined; // message ID to start before
-  const limit = Number(searchParams.get('limit')) || 50;
+  const roomId = searchParams.get('roomId') || undefined;
+  const cursor = searchParams.get('cursor') || undefined; // created_at to start before
+  const limit = Math.min(100, Math.max(1, Number(searchParams.get('limit')) || 50));
+
+  if (!roomId) {
+    throw new ApiError(400, 'VALIDATION_ERROR', 'roomId is required.');
+  }
 
   const admin = createAdminClient();
+
+  const isMember = await checkRoomMember(admin, roomId, user.id);
+  if (!isMember) {
+    throw new ApiError(403, 'DELETE_FORBIDDEN', 'You are not a member of this room.');
+  }
 
   // Build the query: get messages for this room, ordered by created_at desc
   // RLS will filter to only show messages the user is authorized to see (room members)

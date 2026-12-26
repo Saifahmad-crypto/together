@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CornerDownLeft, FolderOpen, LayoutDashboard, Plus, Search, Settings, UserPlus } from 'lucide-react';
+import { Bell, CornerDownLeft, FolderOpen, LayoutDashboard, Plus, Search, Settings, UserPlus } from 'lucide-react';
 import { cn } from '@/lib/cn';
 
 interface CommandPaletteProps {
@@ -26,6 +26,7 @@ export function CommandPalette({ open, onClose, onNewRoom }: CommandPaletteProps
       { id: 'dashboard', label: 'Go to Dashboard', hint: 'Your overview', icon: LayoutDashboard, run: () => window.location.assign('/dashboard') },
       { id: 'rooms', label: 'Go to My rooms', hint: 'Rooms you own or joined', icon: FolderOpen, run: () => window.location.assign('/rooms') },
       { id: 'join', label: 'Join a room', hint: 'Enter a code or invitation link', icon: UserPlus, run: () => window.location.assign('/join') },
+      { id: 'notifications', label: 'Open Notifications', hint: 'Invitations and room activity', icon: Bell, run: () => window.location.assign('/notifications') },
       { id: 'settings', label: 'Open Settings', hint: 'Profile and account', icon: Settings, run: () => window.location.assign('/settings') },
       { id: 'new', label: 'Create a new room', hint: 'Name it and invite people', icon: Plus, run: onNewRoom },
     ],

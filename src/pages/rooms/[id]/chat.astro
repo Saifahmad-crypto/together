@@ -1,0 +1,29 @@
+---
+import AppLayout from '@/layouts/AppLayout.astro';
+import { RoomChatPage } from '@/components/app/RoomSectionPages';
+import { loadPageProfile } from '@/lib/server/page-profile';
+import { loadRoomPageAccess } from '@/lib/server/room-page';
+
+const profile = await loadPageProfile(Astro.locals);
+const roomId = Astro.params.id ?? '';
+const access = await loadRoomPageAccess(Astro.locals, roomId);
+if (!access) Astro.response.status = 404;
+---
+
+<AppLayout title={access ? `${access.name} — Chat` : 'Room not found'} profile={profile} active="rooms">
+  {access ? (
+    <RoomChatPage client:visible roomId={access.roomId} roomName={access.name} />
+  ) : (
+    <div class="mx-auto max-w-xl py-10 text-center">
+      <p class="eyebrow">Room unavailable</p>
+      <h1 class="display mt-3 text-4xl leading-[1.05] text-ink">This room isn&rsquo;t yours to open.</h1>
+      <p class="mt-3 text-[15px] leading-relaxed text-ink-2">
+        It may have been deleted, or you might not be a member. Rooms are private — only their members can see them.
+      </p>
+      <p class="mt-6 flex flex-wrap justify-center gap-2.5">
+        <a href="/join" class="inline-flex h-11 items-center rounded-full bg-accent px-5 text-sm font-medium text-accent-ink transition hover:bg-accent-strong">Join with a code or link</a>
+        <a href="/rooms" class="inline-flex h-11 items-center rounded-full border border-line-strong bg-surface px-5 text-sm font-medium text-ink transition hover:border-ink-3">Back to My rooms</a>
+      </p>
+    </div>
+  )}
+</AppLayout>

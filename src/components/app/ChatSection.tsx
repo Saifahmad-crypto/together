@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch, errorMessage } from '@/lib/api-client';
 import { sendMessage, loadMessages, subscribeMessages, reportTyping } from '@/lib/api/chat';
 import { Avatar } from '@/components/ui/Avatar';
-import { Input, Button } from '@/components/ui/Button';
+import { Button } from '@/components/ui/Button';
+import { Input } from '@/components/ui/form';
 import { useToast } from '@/components/ui/Toast';
-import { useForm } from '@/lib/hooks';
 import { formatDate, relativeTime } from '@/lib/format';
 
 interface ChatMessage {

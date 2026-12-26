@@ -37,7 +37,7 @@ const {
     <meta name="generator" content={Astro.generator} />
     <meta name="theme-color" content="#f4f1ea" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#12100d" media="(prefers-color-scheme: dark)" />
-    {noIndex ? <meta name="robots" content="noindex, nofollow" /> : null}
+    {noIndex ? <meta name="robots" content="noindex, nofollow" /> : <link rel="canonical" href={new URL(Astro.url.pathname, Astro.url.origin).href} />}
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiFetch } from '@/lib/api-client';
-import { BellAlert, Loader2, X } from 'lucide-react';
+import { Bell, Loader2, X } from 'lucide-react';
 import { useToast } from '@/components/ui/Toast';
 
 interface Notification {
@@ -97,7 +97,7 @@ export function NotificationCenter({ roomId, isMember }: NotificationCenterProps
       {/* Empty state */}
       {notifications.length === 0 && !loading ? (
         <div className="text-center py-8">
-          <BellAlert className="size-6 mx-auto mb-2 text-ink-2 opacity-50" aria-hidden />
+          <Bell className="size-6 mx-auto mb-2 text-ink-2 opacity-50" aria-hidden />
           <p className="text-[12px] text-ink-2">No notifications yet</p>
         </div>
       ) : null}
