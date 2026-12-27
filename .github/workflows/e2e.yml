@@ -80,10 +80,21 @@ jobs:
       - name: Initialize PostgreSQL data directory
         shell: pwsh
         run: |
+          $pgBin = "$env:TOGETHER_STACK_DIR\bin\pg\pgsql\bin"
           $pgData = Join-Path $env:TOGETHER_STACK_DIR 'pgdata'
           if (-not (Test-Path "$pgData\PG_VERSION")) {
-            & "$env:TOGETHER_STACK_DIR\bin\pg\pgsql\bin\initdb.exe" -D $pgData -U postgres --auth=trust -E UTF8
+            & "$pgBin\initdb.exe" -D $pgData -U postgres --auth=trust -E UTF8
             if ($LASTEXITCODE -ne 0) { throw 'initdb failed' }
+            # The stack connects to database "together" but never creates it
+            # (locally it pre-exists); create it in a throwaway server boot.
+            & "$pgBin\pg_ctl.exe" -D $pgData -l "$env:TOGETHER_STACK_DIR\pg-init.log" -o '-p 5499 -h 127.0.0.1' start
+            if ($LASTEXITCODE -ne 0) { throw 'postgres temp start failed' }
+            try {
+              & "$pgBin\createdb.exe" -h 127.0.0.1 -p 5499 -U postgres together
+              if ($LASTEXITCODE -ne 0) { throw 'createdb together failed' }
+            } finally {
+              & "$pgBin\pg_ctl.exe" -D $pgData stop -m fast
+            }
           }
 
       - name: Start local stack (applies migrations #1-18 locally)
