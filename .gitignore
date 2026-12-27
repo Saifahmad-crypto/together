@@ -26,3 +26,7 @@ npm-debug.log*
 Thumbs.db
 
 e2e.txt
+.dev.vars
+.dev.vars.*
+.wrangler/
+.cloudflare/

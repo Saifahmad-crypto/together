@@ -14,6 +14,19 @@
 // All functions that interact with Supabase Storage use createAdminClient()
 // (service-role key) so browser code never sees credentials.
 
+import {
+  FILES_ACCOUNT_QUOTA_BYTES,
+  FILES_DEFAULT_EXPIRY_DAYS,
+  FILES_DOWNLOAD_URL_TTL_SECONDS,
+  FILES_MAX_FILE_SIZE_BYTES,
+  FILES_MULTIPART_PART_SIZE_BYTES,
+  FILES_MULTIPART_THRESHOLD_BYTES,
+  FILES_PREVIEW_URL_TTL_SECONDS,
+  FILES_ROOM_QUOTA_BYTES,
+  FILES_SESSION_TTL_HOURS,
+  FILES_UPLOAD_URL_TTL_SECONDS,
+  R2_BUCKET,
+} from 'astro:env/server';
 import { createAdminClient } from './supabase';
 
 const MB = 1024 * 1024;
@@ -43,31 +56,31 @@ function isSafeInlineMime(mimeType: string): boolean {
   );
 }
 
-/** Read file config from environment variables. */
+/** Read file config from the Astro server environment schema (astro:env/server). */
 function getFileConfig() {
   const partSizeBytes = Math.max(
-    Number(process.env.FILES_MULTIPART_PART_SIZE_BYTES || DEFAULT_PART_SIZE),
+    Number(FILES_MULTIPART_PART_SIZE_BYTES || DEFAULT_PART_SIZE),
     MIN_PART_SIZE,
   );
   const maxFileSizeBytes = Math.max(
-    Number(process.env.FILES_MAX_FILE_SIZE_BYTES || MAX_FILE_SIZE),
+    Number(FILES_MAX_FILE_SIZE_BYTES || MAX_FILE_SIZE),
     0,
   );
   const multipartThresholdBytes = Math.min(
-    Number(process.env.FILES_MULTIPART_THRESHOLD_BYTES || 8 * MB),
+    Number(FILES_MULTIPART_THRESHOLD_BYTES || 8 * MB),
     maxFileSizeBytes,
   );
   return {
     partSizeBytes,
     maxFileSizeBytes,
     multipartThresholdBytes,
-    accountQuotaBytes: Number(process.env.FILES_ACCOUNT_QUOTA_BYTES || 1024 * MB),
-    roomQuotaBytes: Number(process.env.FILES_ROOM_QUOTA_BYTES || 512 * MB),
-    sessionTtlHours: Number(process.env.FILES_SESSION_TTL_HOURS || 24),
-    defaultExpiryDays: Number(process.env.FILES_DEFAULT_EXPIRY_DAYS || 30),
-    uploadUrlTtlSeconds: clampInt(process.env.FILES_UPLOAD_URL_TTL_SECONDS, 900, 30, 3600),
-    downloadUrlTtlSeconds: clampInt(process.env.FILES_DOWNLOAD_URL_TTL_SECONDS, 120, 15, 900),
-    previewUrlTtlSeconds: clampInt(process.env.FILES_PREVIEW_URL_TTL_SECONDS, 300, 15, 900),
+    accountQuotaBytes: Number(FILES_ACCOUNT_QUOTA_BYTES || 1024 * MB),
+    roomQuotaBytes: Number(FILES_ROOM_QUOTA_BYTES || 512 * MB),
+    sessionTtlHours: Number(FILES_SESSION_TTL_HOURS || 24),
+    defaultExpiryDays: Number(FILES_DEFAULT_EXPIRY_DAYS || 30),
+    uploadUrlTtlSeconds: clampInt(FILES_UPLOAD_URL_TTL_SECONDS, 900, 30, 3600),
+    downloadUrlTtlSeconds: clampInt(FILES_DOWNLOAD_URL_TTL_SECONDS, 120, 15, 900),
+    previewUrlTtlSeconds: clampInt(FILES_PREVIEW_URL_TTL_SECONDS, 300, 15, 900),
   };
 }
 
@@ -225,7 +238,7 @@ async function getObjectStream(storageKey: string): Promise<{ body: import('node
 
 /** Get bucket name from env. */
 function getBucket(): string {
-  return (process.env.R2_BUCKET ?? 'together-files').trim() || 'together-files';
+  return (R2_BUCKET ?? 'together-files').trim() || 'together-files';
 }
 
 /** Check if storage is configured. */

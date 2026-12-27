@@ -179,7 +179,7 @@ function clientConfig(): FileUploadConfig {
   };
 }
 
-async function getMembershipRole(admin: SupabaseClient, roomId: string, userId: string): Promise<'owner' | 'member' | null> {
+async function getMembershipRole(admin: SupabaseClient, roomId: string, userId: string): Promise<'owner' | 'admin' | 'member' | null> {
   if (!UUID_RE.test(roomId)) return null;
   const { data, error } = await admin
     .from('room_members')
@@ -189,10 +189,14 @@ async function getMembershipRole(admin: SupabaseClient, roomId: string, userId: 
     .maybeSingle();
   if (error) throw error;
   const role = (data as { role?: string } | null)?.role;
-  return role === 'owner' || role === 'member' ? role : null;
+  // 'admin' is a full file member (list/upload/download/delete-as-manager).
+  // Anything else — including a hypothetical 'guest' role row — is denied
+  // (fail closed). Guests created by the guest flow hold 'member' rows and
+  // are unaffected: they gain no admin privileges from this.
+  return role === 'owner' || role === 'admin' || role === 'member' ? role : null;
 }
 
-async function requireMembership(admin: SupabaseClient, roomId: string, userId: string): Promise<'owner' | 'member'> {
+async function requireMembership(admin: SupabaseClient, roomId: string, userId: string): Promise<'owner' | 'admin' | 'member'> {
   const role = await getMembershipRole(admin, roomId, userId);
   if (!role) throw new ApiError(404, 'ROOM_NOT_FOUND', ROOM_ACCESS_ERROR);
   return role;
@@ -208,7 +212,7 @@ function assertStorageReady(): void {
   }
 }
 
-function mapFile(row: FileRow, userId: string, membershipRole: 'owner' | 'member'): FileInfo {
+function mapFile(row: FileRow, userId: string, membershipRole: 'owner' | 'admin' | 'member'): FileInfo {
   return {
     id: row.id,
     roomId: row.room_id,
@@ -223,7 +227,7 @@ function mapFile(row: FileRow, userId: string, membershipRole: 'owner' | 'member
     createdAt: row.created_at,
     expiresAt: row.expires_at,
     downloadCount: row.download_count,
-    canDelete: membershipRole === 'owner' || (row.uploader_id !== null && row.uploader_id === userId),
+    canDelete: membershipRole === 'owner' || membershipRole === 'admin' || (row.uploader_id !== null && row.uploader_id === userId),
     previewKind: previewKindFor(row.mime_type),
   };
 }
@@ -940,7 +944,7 @@ async function loadFileForMember(
   admin: SupabaseClient,
   user: User,
   fileId: string,
-): Promise<{ file: FileRow; role: 'owner' | 'member' }> {
+): Promise<{ file: FileRow; role: 'owner' | 'admin' | 'member' }> {
   if (!UUID_RE.test(fileId)) throw new ApiError(404, 'FILE_NOT_FOUND', FILE_NOT_FOUND_MESSAGE);
   const { data, error } = await admin.from('files').select(FILE_COLUMNS).eq('id', fileId).maybeSingle();
   if (error) throw error;
@@ -1268,8 +1272,8 @@ export async function deleteFile(admin: SupabaseClient, user: User, fileId: stri
   const role = await getMembershipRole(admin, file.room_id, user.id);
   if (!role) throw new ApiError(404, 'FILE_NOT_FOUND', FILE_NOT_FOUND_MESSAGE);
   const isUploader = file.uploader_id === user.id;
-  if (!isUploader && role !== 'owner') {
-    throw new ApiError(403, 'DELETE_FORBIDDEN', 'Only the person who uploaded this file or the room owner can delete it.');
+  if (!isUploader && role !== 'owner' && role !== 'admin') {
+    throw new ApiError(403, 'DELETE_FORBIDDEN', 'Only the person who uploaded this file, an admin, or the room owner can delete it.');
   }
 
   if (file.status === 'deleted') return { id: file.id, status: 'deleted' };

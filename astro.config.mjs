@@ -1,25 +1,21 @@
 // @ts-check
 import { defineConfig, envField } from 'astro/config';
 import react from '@astrojs/react';
-import vercel from '@astrojs/vercel';
+import cloudflare from '@astrojs/cloudflare';
 import tailwindcss from '@tailwindcss/vite';
 
-// TOGETHER runs as an SSR app. On Vercel every page and API route is rendered
-// on demand by the Node.js serverless runtime, which is what lets us enforce
-// auth and room authorization on the server.
-//
-// maxDuration is per function invocation. 300s is the maximum on Vercel Hobby
-// with Fluid compute (the default for new projects) and is within the Pro
-// limit (800s). It matters for two routes that legitimately take longer than
-// a few seconds: ZIP downloads stream every selected object through the
-// function, and the scheduled maintenance pass can drain up to 100 deletion
-// jobs. Uploads do NOT pass through the function - file bytes go directly
-// from the browser to R2 with presigned URLs - so this does not affect them.
+// TOGETHER runs as an SSR app. On Cloudflare Workers every page and API route
+// is rendered on demand in the workerd runtime, which is what lets us enforce
+// auth and room authorization on the server. File bytes never pass through
+// the Worker for uploads (browser → Supabase Storage via presigned URLs);
+// ZIP downloads and the maintenance pass are the long-running operations to
+// watch under Workers CPU/duration limits during staging verification.
 export default defineConfig({
   output: 'server',
-  adapter: vercel({
-    maxDuration: 300,
-  }),
+  adapter: cloudflare(),
+  // Supabase cookie sessions are used instead of Astro's KV-backed sessions,
+  // so no SESSION KV binding is provisioned.
+  session: false,
   integrations: [react()],
   vite: {
     plugins: [tailwindcss()],

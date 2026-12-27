@@ -722,6 +722,55 @@ test.describe('Authorization', () => {
   });
 });
 
+test.describe('Admin member file access', () => {
+  test('promoted admin can list room files but gains no owner-only powers', async ({ browser }) => {
+    const owner = makeUser('adminfix-owner', 'Olivia Owner');
+    const member = makeUser('adminfix-member', 'Adam Admin');
+    const { context: ownerContext, page: ownerPage } = await newSignedInPage(browser, owner);
+    const { context: memberContext, page: memberPage } = await newSignedInPage(browser, member);
+
+    const created = await createRoomViaApi(ownerPage.request, 'Admin files room', null);
+    const invite = await createInvitationViaApi(ownerPage.request, created.room.id, {});
+    const joinRes = await memberPage.request.post('/api/rooms/join', {
+      data: { token: inviteTokenFromUrl(invite.url) },
+    });
+    expect(joinRes.status(), await joinRes.text()).toBe(200);
+
+    const [memberRow] = await dbQuery<{ id: string }>('select id from auth.users where email = $1', [member.email]);
+    expect(memberRow?.id).toBeTruthy();
+
+    // Promote member -> admin (requires the four-role constraint from migration #17).
+    const patch = await ownerPage.request.patch(
+      `/api/rooms/${created.room.id}/members/${memberRow.id}/role`,
+      { data: { role: 'admin' } },
+    );
+    expect(patch.status(), await patch.text()).toBe(200);
+
+    // Admin is a full file member: listing room files succeeds (was 404 when
+    // getMembershipRole rejected the admin role).
+    const files = await memberPage.request.get(`/api/rooms/${created.room.id}/files`);
+    expect(files.status(), await files.text()).toBe(200);
+
+    // Admin gains NO owner-only powers: cannot delete the room, cannot create invitations.
+    const del = await memberPage.request.delete(`/api/rooms/${created.room.id}`);
+    expect(del.status()).toBe(403);
+    const inv = await memberPage.request.post(`/api/rooms/${created.room.id}/invitations`, { data: {} });
+    expect(inv.status()).toBe(403);
+
+    // Demotion back to member keeps baseline file access.
+    const demote = await ownerPage.request.patch(
+      `/api/rooms/${created.room.id}/members/${memberRow.id}/role`,
+      { data: { role: 'member' } },
+    );
+    expect(demote.status(), await demote.text()).toBe(200);
+    const filesAfter = await memberPage.request.get(`/api/rooms/${created.room.id}/files`);
+    expect(filesAfter.status()).toBe(200);
+
+    await memberContext.close();
+    await ownerContext.close();
+  });
+});
+
 test.afterAll(async () => {
   await closeDb();
 });
