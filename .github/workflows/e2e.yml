@@ -40,14 +40,17 @@ jobs:
           Expand-Archive -Path $zip -DestinationPath $dest -Force
           if (-not (Test-Path "$dest\pgsql\bin\pg_ctl.exe")) { throw 'pg_ctl.exe missing after PG extract' }
 
-      - name: Provision PostgREST binary (latest GitHub release)
+      - name: Provision PostgREST binary (pinned v12.2.3)
         shell: pwsh
         run: |
-          $rel = Invoke-RestMethod https://api.github.com/repos/PostgREST/postgrest/releases/latest
-          $asset = $rel.assets | Where-Object { $_.name -like '*windows*static*.zip' } | Select-Object -First 1
-          if (-not $asset) { throw 'PostgREST windows static asset not found in latest release' }
+          # Pinned: asset naming changed across releases ('*static*' pattern in
+          # older releases vs 'windows-x86-64'/'windows-x64' in newer ones), so
+          # a floating 'latest' filter is unreliable. v12.2.3 asset verified:
+          # postgrest-v12.2.3-windows-x64.zip (contains postgrest.exe).
+          $assetUrl = 'https://github.com/PostgREST/postgrest/releases/download/v12.2.3/postgrest-v12.2.3-windows-x64.zip'
           $zip = "$env:RUNNER_TEMP\postgrest.zip"
-          curl.exe -sL -o $zip $asset.browser_download_url
+          curl.exe -sL -o $zip $assetUrl
+          if ($LASTEXITCODE -ne 0) { throw 'PostgREST download failed' }
           $dest = Join-Path $env:TOGETHER_STACK_DIR 'bin\postgrest'
           New-Item -ItemType Directory -Force $dest | Out-Null
           Expand-Archive -Path $zip -DestinationPath $dest -Force
@@ -80,12 +83,21 @@ jobs:
       - name: Run E2E suite (excluding known-failing files.spec.ts)
         run: npx playwright test tests/e2e/auth.spec.ts tests/e2e/responsive.spec.ts tests/e2e/rooms.spec.ts tests/e2e/settings-security.spec.ts
 
+      - name: Collect artifacts into workspace
+        if: failure()
+        shell: pwsh
+        run: |
+          $src = Join-Path $env:RUNNER_TEMP 'opencode\together-e2e\artifacts'
+          $dst = 'test-results\e2e-artifacts'
+          if (Test-Path $src) {
+            New-Item -ItemType Directory -Force $dst | Out-Null
+            Copy-Item -Recurse -Force "$src\*" $dst -ErrorAction SilentlyContinue
+          }
+
       - name: Upload test artifacts on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: e2e-artifacts
-          path: |
-            test-results/
-            ${{ env.TOGETHER_STACK_DIR }}\..\together-e2e\artifacts\
+          path: test-results/
           if-no-files-found: ignore
