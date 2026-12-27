@@ -226,9 +226,14 @@ async function getObjectStream(storageKey: string): Promise<{ body: import('node
     const res = await admin.storage.from(bucket).download(storageKey);
     if (!res.data) return null;
     const { Readable } = await import('node:stream');
-    const readable = Readable.from(Buffer.from(await res.data.arrayBuffer()));
+    // Stream the Blob instead of buffering it whole in memory: ZIP downloads
+    // must not hold a full file (up to the 100 MB cap) in Worker RAM.
+    const body =
+      typeof res.data.stream === 'function'
+        ? Readable.fromWeb(res.data.stream() as unknown as Parameters<typeof Readable.fromWeb>[0])
+        : Readable.from(Buffer.from(await res.data.arrayBuffer()));
     return {
-      body: readable,
+      body,
       sizeBytes: res.data.size,
     };
   } catch {

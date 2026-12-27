@@ -126,13 +126,13 @@ function SidebarContent({
             Settings
           </a>
           <div className="flex items-center gap-1.5">
-            <ThemeToggle persistProfile className="size-8 border-transparent bg-transparent" />
+            <ThemeToggle persistProfile className="border-transparent bg-transparent" />
             <form method="post" action="/auth/signout">
               <button
                 type="submit"
                 aria-label="Sign out"
                 title="Sign out"
-                className="inline-flex size-8 items-center justify-center rounded-full text-ink-3 transition-colors hover:bg-danger-soft hover:text-danger focus-visible:outline-2 focus-visible:outline-accent"
+                className="inline-flex size-11 items-center justify-center rounded-full text-ink-3 transition-colors hover:bg-danger-soft hover:text-danger focus-visible:outline-2 focus-visible:outline-accent"
               >
                 <LogOut className="size-4" aria-hidden />
               </button>
@@ -210,13 +210,13 @@ export function AppShell({
               <Plus className="size-4" aria-hidden />
               New room
             </button>
-            <ThemeToggle persistProfile className="size-9" />
+            <ThemeToggle persistProfile />
             <button
               type="button"
               onClick={() => setMenuOpen(true)}
               aria-label="Open menu"
               aria-expanded={menuOpen}
-              className="inline-flex size-9 items-center justify-center rounded-full border border-line bg-surface/70 text-ink transition-colors hover:bg-surface-2"
+              className="inline-flex size-11 items-center justify-center rounded-full border border-line bg-surface/70 text-ink transition-colors hover:bg-surface-2"
             >
               <Menu className="size-[18px]" aria-hidden />
             </button>
@@ -233,7 +233,7 @@ export function AppShell({
               type="button"
               onClick={() => setMenuOpen(false)}
               aria-label="Close menu"
-              className="absolute right-3 top-5 z-10 inline-flex size-9 items-center justify-center rounded-full text-ink-3 transition-colors hover:bg-surface-2 hover:text-ink"
+              className="absolute right-3 top-5 z-10 inline-flex size-11 items-center justify-center rounded-full text-ink-3 transition-colors hover:bg-surface-2 hover:text-ink"
             >
               <X className="size-5" aria-hidden />
             </button>

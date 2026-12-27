@@ -36,6 +36,10 @@ export const RATE_LIMITS = {
   fileListPerUser: { limit: 1200, windowSeconds: 60 },
   /** Feedback submission: per authenticated user. */
   feedbackCreatePerUser: { limit: 5, windowSeconds: 3600 },
+  /** Chat messages: per authenticated user, across all rooms (not bypassable by switching rooms). */
+  chatMessagePerUser: { limit: 60, windowSeconds: 60 },
+  /** Sensitive admin mutations (role changes, member removal, room customize): per user. */
+  adminMutationPerUser: { limit: 60, windowSeconds: 3600 },
 } as const;
 
 export interface RateLimitRule {

@@ -232,6 +232,13 @@ function mapFile(row: FileRow, userId: string, membershipRole: 'owner' | 'admin'
   };
 }
 
+/** Fan out notifications in bounded-concurrency chunks (10 at a time). */
+async function notifyMembersChunked(recipientIds: string[], send: (recipientId: string) => PromiseLike<unknown>): Promise<void> {
+  for (let i = 0; i < recipientIds.length; i += 10) {
+    await Promise.all(recipientIds.slice(i, i + 10).map((rid) => send(rid)));
+  }
+}
+
 async function logActivity(
   admin: SupabaseClient,
   entry: { roomId: string; actorId: string | null; actorName: string; type: 'file_uploaded' | 'file_deleted'; detail: Record<string, unknown> },
@@ -898,9 +905,9 @@ export async function completeUpload(admin: SupabaseClient, user: User, sessionI
     .eq('room_id', file.room_id)
     .neq('user_id', user.id);
   if (members && members.length > 0) {
-    const recipientIds = members.map((m: any) => m.user_id).filter(Boolean);
-    for (const rid of recipientIds) {
-      await admin.rpc('notify_insert', {
+    const recipientIds = members.map((m: { user_id: string }) => m.user_id).filter(Boolean);
+    await notifyMembersChunked(recipientIds, (rid) =>
+      admin.rpc('notify_insert', {
         p_recipient_id: rid,
         p_type: 'file_uploaded',
         p_title: 'File uploaded',
@@ -908,8 +915,8 @@ export async function completeUpload(admin: SupabaseClient, user: User, sessionI
         p_room_id: file.room_id,
         p_user_id: user.id,
         p_related_id: file.id,
-      });
-    }
+      })
+    );
   }
 
   return mapFile(readyFile, user.id, role);
@@ -1158,6 +1165,7 @@ export async function streamZipDownload(
 const JOB_REASONS = new Set([
   'user_deleted',
   'owner_deleted',
+  'admin_deleted',
   'room_deleted',
   'account_deleted',
   'expired',
@@ -1283,7 +1291,7 @@ export async function deleteFile(admin: SupabaseClient, user: User, fileId: stri
     await admin.from('upload_sessions').delete().eq('file_id', file.id);
     await admin.from('files').delete().eq('id', file.id).eq('status', 'uploading');
   } else if (file.status === 'ready') {
-    const reason = role === 'owner' && !isUploader ? 'owner_deleted' : 'user_deleted';
+    const reason = !isUploader && role === 'owner' ? 'owner_deleted' : !isUploader && role === 'admin' ? 'admin_deleted' : 'user_deleted';
     const now = new Date().toISOString();
     const { data: updated, error: updateError } = await admin
       .from('files')
@@ -1318,9 +1326,9 @@ export async function deleteFile(admin: SupabaseClient, user: User, fileId: stri
         .eq('room_id', file.room_id)
         .neq('user_id', user.id);
       if (members && members.length > 0) {
-        const recipientIds = members.map((m: any) => m.user_id).filter(Boolean);
-        for (const rid of recipientIds) {
-          await admin.rpc('notify_insert', {
+        const recipientIds = members.map((m: { user_id: string }) => m.user_id).filter(Boolean);
+        await notifyMembersChunked(recipientIds, (rid) =>
+          admin.rpc('notify_insert', {
             p_recipient_id: rid,
             p_type: 'file_deleted',
             p_title: 'File deleted',
@@ -1328,8 +1336,8 @@ export async function deleteFile(admin: SupabaseClient, user: User, fileId: stri
             p_room_id: file.room_id,
             p_user_id: user.id,
             p_related_id: file.id,
-          });
-        }
+          })
+        );
       }
     }
   }
@@ -1351,6 +1359,7 @@ export interface MaintenanceSummary {
   abandonedUploads: number;
   requeuedJobs: number;
   reconciledFiles: number;
+  expiredGuestSessions: number;
   jobs: { done: number; pending: number; failed: number; skipped: number };
   finishedAt: string;
 }
@@ -1369,6 +1378,7 @@ export async function runMaintenance(admin: SupabaseClient): Promise<Maintenance
     abandonedUploads: 0,
     requeuedJobs: 0,
     reconciledFiles: 0,
+    expiredGuestSessions: 0,
     jobs: { done: 0, pending: 0, failed: 0, skipped: 0 },
     finishedAt: '',
   };
@@ -1435,6 +1445,23 @@ export async function runMaintenance(admin: SupabaseClient): Promise<Maintenance
   for (const row of (dueJobs ?? []) as Array<{ id: number | string }>) {
     const status = await processDeletionJob(admin, row.id);
     summary.jobs[status] += 1;
+  }
+
+  // Purge expired/revoked guest session records older than 7 days (bounded
+  // batch). Active (unexpired, unrevoked) sessions are never touched: the
+  // predicate requires expiry strictly older than the retention window.
+  const guestCutoff = new Date(Date.now() - 7 * 24 * 3600_000).toISOString();
+  const { data: staleGuests, error: guestSelectError } = await admin
+    .from('guest_sessions')
+    .select('id')
+    .lt('expires_at', guestCutoff)
+    .limit(500);
+  if (guestSelectError) throw guestSelectError;
+  const staleGuestIds = ((staleGuests ?? []) as Array<{ id: string }>).map((r) => r.id);
+  if (staleGuestIds.length > 0) {
+    const { error: guestDeleteError } = await admin.from('guest_sessions').delete().in('id', staleGuestIds);
+    if (guestDeleteError) throw guestDeleteError;
+    summary.expiredGuestSessions = staleGuestIds.length;
   }
 
   summary.finishedAt = new Date().toISOString();

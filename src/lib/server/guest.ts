@@ -117,14 +117,25 @@ export async function revokeGuestSession(context: APIContext, user: User): Promi
 async function guestCounter(userId: string, column: 'guest_rooms_created' | 'guest_rooms_joined'): Promise<number> {
   const admin = createAdminClient();
   const { data, error } = await admin.from('profiles').select(column).eq('id', userId).maybeSingle();
-  if (error || !data) return 0; // column may not exist on older deployments; fail open to 0
+  if (error || !data) {
+    // Fail closed: guest limits gate create/join, so an unreadable counter
+    // must deny rather than silently allow unlimited guest rooms.
+    console.error('[guest] counter read failed', { column, code: error?.code ?? 'NO_ROW' });
+    throw new ApiError(500, 'STORAGE_ERROR', 'Could not verify guest limits. Please try again.');
+  }
   return Number((data as Record<string, unknown>)[column] ?? 0);
 }
 
 async function bumpGuestCounter(userId: string, column: 'guest_rooms_created' | 'guest_rooms_joined'): Promise<void> {
   const admin = createAdminClient();
   const current = await guestCounter(userId, column);
-  await admin.from('profiles').update({ [column]: current + 1 }).eq('id', userId);
+  const { error } = await admin.from('profiles').update({ [column]: current + 1 }).eq('id', userId);
+  if (error) {
+    // The room action already succeeded, so surface loudly in logs (never
+    // silently) without misreporting the completed action as failed. The
+    // read-side gate above remains fail-closed on the next attempt.
+    console.error('[guest] counter update failed', { column, code: error.code, message: error.message });
+  }
 }
 
 /** Enforce guest room-creation limit. No-op for registered users / when unlimited. */

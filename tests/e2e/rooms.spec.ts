@@ -771,6 +771,82 @@ test.describe('Admin member file access', () => {
   });
 });
 
+test.describe('Chat rate limiting', () => {
+  test('member is limited to 60 messages per minute (429 with retry-after)', async ({ browser }) => {
+    const owner = makeUser('chatlimit-owner', 'Cara Owner');
+    const member = makeUser('chatlimit-member', 'Carl Member');
+    const { context: ownerContext, page: ownerPage } = await newSignedInPage(browser, owner);
+    const { context: memberContext, page: memberPage } = await newSignedInPage(browser, member);
+
+    const created = await createRoomViaApi(ownerPage.request, 'Chat limit room', null);
+    const invite = await createInvitationViaApi(ownerPage.request, created.room.id, {});
+    const joinRes = await memberPage.request.post('/api/rooms/join', { data: { token: inviteTokenFromUrl(invite.url) } });
+    expect(joinRes.status(), await joinRes.text()).toBe(200);
+
+    let limited: Awaited<ReturnType<typeof memberPage.request.post>> | null = null;
+    for (let i = 0; i < 65 && !limited; i++) {
+      const res = await memberPage.request.post('/api/chat', {
+        data: { roomId: created.room.id, content: `rate limit probe ${i}` },
+      });
+      if (res.status() === 429) limited = res;
+      else expect(res.status(), await res.text()).toBe(200);
+    }
+    expect(limited, 'expected a 429 within 65 messages').not.toBeNull();
+    expect(limited!.headers()['retry-after']).toBeTruthy();
+
+    await memberContext.close();
+    await ownerContext.close();
+  });
+});
+
+test.describe('Maintenance guest-session cleanup', () => {
+  test('maintenance purges guest_sessions expired more than 7 days ago only', async ({ browser }) => {
+    const user = makeUser('maint-guest', 'Mina Maint');
+    const { context, page } = await newSignedInPage(browser, user);
+
+    // Seed an expired guest session. The CHECK constraint (expires_at > now())
+    // must be temporarily dropped to insert an already-expired row locally;
+    // it is restored after maintenance runs (row then gone, CHECK passes).
+    await dbQuery(`alter table public.guest_sessions drop constraint guest_sessions_expire_future`);
+    try {
+      const [fresh] = await dbQuery<{ id: string }>(
+        `insert into public.guest_sessions (guest_id, display_name, expires_at)
+         values ('test-guest-fresh-0001', 'Fresh Guest', now() + interval '1 hour') returning id`,
+      );
+      const [stale] = await dbQuery<{ id: string }>(
+        `insert into public.guest_sessions (guest_id, display_name, expires_at)
+         values ('test-guest-stale-0002', 'Stale Guest', now() - interval '8 days') returning id`,
+      );
+
+      const secret = process.env.MAINTENANCE_SECRET || 'together-local-maintenance-secret-change-me';
+      const res = await page.request.post('/api/maintenance/process', {
+        headers: { authorization: `Bearer ${secret}` },
+      });
+      const body = (await res.json()) as { data?: { expiredGuestSessions?: number } };
+      expect(res.status(), JSON.stringify(body)).toBe(200);
+      expect(body.data?.expiredGuestSessions).toBeGreaterThanOrEqual(1);
+
+      const [staleAfter] = await dbQuery<{ count: string }>(
+        'select count(*)::text as count from public.guest_sessions where id = $1',
+        [stale.id],
+      );
+      expect(staleAfter.count).toBe('0');
+      const [freshAfter] = await dbQuery<{ count: string }>(
+        'select count(*)::text as count from public.guest_sessions where id = $1',
+        [fresh.id],
+      );
+      expect(freshAfter.count).toBe('1');
+    } finally {
+      await dbQuery(
+        `alter table public.guest_sessions add constraint guest_sessions_expire_future check (expires_at > now())`,
+      );
+      await dbQuery(`delete from public.guest_sessions where guest_id in ('test-guest-fresh-0001','test-guest-stale-0002')`);
+    }
+
+    await context.close();
+  });
+});
+
 test.afterAll(async () => {
   await closeDb();
 });

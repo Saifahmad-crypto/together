@@ -3,6 +3,7 @@ import { apiHandler, jsonResponse, methodNotAllowed, readJsonBody } from '@/lib/
 import { requireUser } from '@/lib/server/auth';
 import { createAdminClient } from '@/lib/server/supabase';
 import { ApiError } from '@/lib/server/http';
+import { RATE_LIMITS, consumeRateLimit } from '@/lib/server/rate-limit';
 
 export const prerender = false;
 
@@ -48,6 +49,16 @@ export const POST: APIRoute = apiHandler(async (context) => {
   const isMember = await checkRoomMember(admin, roomId, user.id);
   if (!isMember) {
     throw new ApiError(403, 'DELETE_FORBIDDEN', 'You are not a member of this room.');
+  }
+
+  // Per-user chat rate limit (global across rooms — cannot be bypassed by
+  // switching rooms). Checked after membership so non-members learn nothing.
+  const outcome = await consumeRateLimit(admin, `chat:u:${user.id}`, RATE_LIMITS.chatMessagePerUser);
+  if (!outcome.allowed) {
+    const wait = Math.max(1, outcome.retryAfterSeconds);
+    throw new ApiError(429, 'RATE_LIMITED', `You are sending messages too quickly. Try again in ${wait} seconds.`, {
+      headers: { 'retry-after': String(wait) },
+    });
   }
 
   // Insert the message via the admin client (bypasses RLS, service-role only)

@@ -4,6 +4,7 @@ import { requireUser } from '@/lib/server/auth';
 import { createAdminClient } from '@/lib/server/supabase';
 import { getActorName } from '@/lib/server/profiles';
 import { ApiError } from '@/lib/server/http';
+import { RATE_LIMITS, consumeRateLimit } from '@/lib/server/rate-limit';
 import type { RoomRole } from '@/lib/types';
 
 export const prerender = false;
@@ -24,6 +25,13 @@ export const DELETE: APIRoute = apiHandler(async (context) => {
   const callerRole = caller?.role as RoomRole | undefined;
   if (callerRole !== 'owner' && callerRole !== 'admin') {
     throw new ApiError(403, 'DELETE_FORBIDDEN', 'You are not authorized to remove members.');
+  }
+  const limitOutcome = await consumeRateLimit(admin, `admin_mutation:u:${user.id}`, RATE_LIMITS.adminMutationPerUser);
+  if (!limitOutcome.allowed) {
+    const wait = Math.max(1, limitOutcome.retryAfterSeconds);
+    throw new ApiError(429, 'RATE_LIMITED', `Too many admin changes. Try again in ${wait} seconds.`, {
+      headers: { 'retry-after': String(wait) },
+    });
   }
   if (targetUserId === user.id) {
     throw new ApiError(400, 'VALIDATION_ERROR', 'Use "Leave room" to remove yourself.');

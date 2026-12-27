@@ -3,6 +3,7 @@ import { apiHandler, jsonResponse, methodNotAllowed, readJsonBody } from '@/lib/
 import { requireUser } from '@/lib/server/auth';
 import { createAdminClient } from '@/lib/server/supabase';
 import { ApiError } from '@/lib/server/http';
+import { RATE_LIMITS, consumeRateLimit } from '@/lib/server/rate-limit';
 import type { RoomRole } from '@/lib/types';
 
 export const prerender = false;
@@ -27,6 +28,13 @@ export const PATCH: APIRoute = apiHandler(async (context) => {
   const callerRole = caller?.role as RoomRole | undefined;
   if (callerRole !== 'owner' && callerRole !== 'admin') {
     throw new ApiError(403, 'DELETE_FORBIDDEN', 'You are not authorized to customize this room.');
+  }
+  const limitOutcome = await consumeRateLimit(admin, `admin_mutation:u:${user.id}`, RATE_LIMITS.adminMutationPerUser);
+  if (!limitOutcome.allowed) {
+    const wait = Math.max(1, limitOutcome.retryAfterSeconds);
+    throw new ApiError(429, 'RATE_LIMITED', `Too many admin changes. Try again in ${wait} seconds.`, {
+      headers: { 'retry-after': String(wait) },
+    });
   }
 
   const patch: Record<string, unknown> = {};

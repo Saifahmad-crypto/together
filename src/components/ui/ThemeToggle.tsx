@@ -44,7 +44,7 @@ export function ThemeToggle({ persistProfile = false, className }: { persistProf
       aria-label={resolved === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
       title={isSystem ? 'Following system theme — click to choose' : resolved === 'dark' ? 'Light theme' : 'Dark theme'}
       className={cn(
-        'relative inline-flex size-10 items-center justify-center rounded-full border border-line bg-surface/70 text-ink-2 backdrop-blur transition-[color,background-color,border-color,transform] duration-200 hover:border-line-strong hover:text-ink active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
+        'relative inline-flex size-11 items-center justify-center rounded-full border border-line bg-surface/70 text-ink-2 backdrop-blur transition-[color,background-color,border-color,transform] duration-200 hover:border-line-strong hover:text-ink active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
         className,
       )}
     >

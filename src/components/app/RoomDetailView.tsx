@@ -564,6 +564,17 @@ function RoomDetailInner({ roomId, justCreated, justJoined }: { roomId: string; 
   const [loadError, setLoadError] = useState<{ status: number; code: string; message: string } | null>(null);
   const [retrying, setRetrying] = useState(false);
 
+  const currentUserId = detail?.members.find((member) => member.isYou)?.id ?? '';
+  useRealtimeNotifications(
+    currentUserId,
+    useCallback(
+      (n) => {
+        toast({ tone: 'info', title: n.title, description: n.description ?? undefined });
+      },
+      [toast]
+    )
+  );
+
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [leaveOpen, setLeaveOpen] = useState(false);

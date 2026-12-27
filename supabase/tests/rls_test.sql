@@ -740,5 +740,26 @@ begin
 end
 $$;
 
+do $$
+begin
+  -- Corrective #18: FK columns must be nullable so ON DELETE SET NULL works.
+  perform pg_temp.expect(
+    (select is_nullable from information_schema.columns
+      where table_schema = 'public' and table_name = 'messages' and column_name = 'sender_id') = 'YES',
+    'messages.sender_id is nullable (SET NULL compatible)');
+  perform pg_temp.expect(
+    (select is_nullable from information_schema.columns
+      where table_schema = 'public' and table_name = 'feedback_reports' and column_name = 'user_id') = 'YES',
+    'feedback_reports.user_id is nullable (SET NULL compatible)');
+  -- Corrective #18: admin_deleted is a valid deletion reason in both constraints.
+  perform pg_temp.expect(
+    (select pg_get_constraintdef(oid) from pg_constraint where conname = 'files_deletion_reason_valid') like '%admin_deleted%',
+    'files deletion_reason constraint includes admin_deleted');
+  perform pg_temp.expect(
+    (select pg_get_constraintdef(oid) from pg_constraint where conname = 'file_deletion_jobs_reason_valid') like '%admin_deleted%',
+    'file_deletion_jobs reason constraint includes admin_deleted');
+end
+$$;
+
 select 'ALL RLS & INTEGRITY TESTS PASSED' as result;
 rollback;

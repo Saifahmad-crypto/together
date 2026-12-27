@@ -4,6 +4,7 @@ import { requireUser } from '@/lib/server/auth';
 import { createAdminClient } from '@/lib/server/supabase';
 import { getActorName } from '@/lib/server/profiles';
 import { ApiError } from '@/lib/server/http';
+import { RATE_LIMITS, consumeRateLimit } from '@/lib/server/rate-limit';
 import type { RoomRole } from '@/lib/types';
 
 export const prerender = false;
@@ -40,6 +41,13 @@ export const PATCH: APIRoute = apiHandler(async (context) => {
 
   await requireCanManage(roomId, user.id);
   const admin = createAdminClient();
+  const limitOutcome = await consumeRateLimit(admin, `admin_mutation:u:${user.id}`, RATE_LIMITS.adminMutationPerUser);
+  if (!limitOutcome.allowed) {
+    const wait = Math.max(1, limitOutcome.retryAfterSeconds);
+    throw new ApiError(429, 'RATE_LIMITED', `Too many admin changes. Try again in ${wait} seconds.`, {
+      headers: { 'retry-after': String(wait) },
+    });
+  }
 
   const { data: target } = await admin
     .from('room_members')
