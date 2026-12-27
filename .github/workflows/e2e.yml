@@ -77,6 +77,15 @@ jobs:
             if ($_ -match '^([A-Z0-9_]+)=(.*)$') { "$($Matches[1])=$($Matches[2])" >> $env:GITHUB_ENV }
           }
 
+      - name: Initialize PostgreSQL data directory
+        shell: pwsh
+        run: |
+          $pgData = Join-Path $env:TOGETHER_STACK_DIR 'pgdata'
+          if (-not (Test-Path "$pgData\PG_VERSION")) {
+            & "$env:TOGETHER_STACK_DIR\bin\pg\pgsql\bin\initdb.exe" -D $pgData -U postgres --auth=trust -E UTF8
+            if ($LASTEXITCODE -ne 0) { throw 'initdb failed' }
+          }
+
       - name: Start local stack (applies migrations #1-18 locally)
         run: npm run pretest:e2e
 
