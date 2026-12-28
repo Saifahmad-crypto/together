@@ -160,12 +160,19 @@ const server = http.createServer(async (req, res) => {
         // doubled prefix and a 404.
         const signedUrl = `/object/upload/sign/${bucketName}/${sanitizeForPath(objectName)}?token=${token}`;
 
-        // Also store the mapping so we can verify later
+        // Merge into any existing object meta and record this token in the
+        // issued-token set. Real Supabase accepts any unexpired signed token
+        // minted for the object (resume re-signs), so validity is set
+        // membership — forged or other-object tokens are rejected.
+        const existing = readMeta(bucketName, objectName) || {};
+        const tusTokens = [...(Array.isArray(existing.tusTokens) ? existing.tusTokens : []), token];
         writeMeta(bucketName, objectName, {
+          ...existing,
           tusToken: token,
-          owner: 'local-emulator',
+          tusTokens,
+          owner: existing.owner || 'local-emulator',
           uploadedAt: new Date().toISOString(),
-          contentType,
+          contentType: parsed.contentType || existing.contentType || contentType,
           upsert,
         });
 
@@ -292,7 +299,14 @@ const server = http.createServer(async (req, res) => {
 
     // â”€â”€ POST /object/remove â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     // Remove object(s). Body: { prefixes: ['path1', 'path2'] }
-    if (req.method === 'POST' && parts[0] === 'object' && parts[1] === 'remove') {
+    // Installed @supabase/storage-js remove() POSTs to /object/<bucketId>
+    // (bucket-relative keys); legacy /object/remove carries "<bucket>/<prefix>".
+    if (req.method === 'POST' && parts[0] === 'object' && (parts[1] === 'remove' || parts.length === 2)) {
+      const scopedBucket = parts[1] === 'remove' ? null : parts[1];
+      if (scopedBucket && !req.headers['authorization'] && !req.headers['apikey']) {
+        sendJson(res, 401, { error: 'Missing authorization' });
+        return;
+      }
       let body = '';
       req.on('data', chunk => body += chunk);
       req.on('end', async () => {
@@ -303,8 +317,8 @@ const server = http.createServer(async (req, res) => {
           // supabase-js remove() sends bucket-relative object names; the
           // test reset helper sends "<bucket>/<prefix>". Support both:
           // strip a leading "<DEFAULT_BUCKET>/" segment when present.
-          const bucketName = DEFAULT_BUCKET;
-          const objectKey = p.startsWith(`${DEFAULT_BUCKET}/`) ? p.slice(DEFAULT_BUCKET.length + 1) : p;
+          const bucketName = scopedBucket || DEFAULT_BUCKET;
+          const objectKey = p.startsWith(`${bucketName}/`) ? p.slice(bucketName.length + 1) : p;
           deleteMeta(bucketName, objectKey);
           const objDir = ObjectDir(bucketName, objectKey);
           try {
@@ -341,8 +355,12 @@ const server = http.createServer(async (req, res) => {
       }
 
       const data = fs.readFileSync(dataFile);
-      const contentType = meta.contentType || 'application/octet-stream';
-      const disposition = `attachment; filename="${encodeURIComponent(objectName.split('/').pop() || 'download')}"`;
+      // Honor S3-style signed-URL response overrides (adapter appends them for
+      // attachment downloads): disposition and safe content type.
+      const contentType = req.query?.['response-content-type'] || meta.contentType || 'application/octet-stream';
+      const disposition =
+        req.query?.['response-content-disposition'] ||
+        `attachment; filename="${encodeURIComponent(objectName.split('/').pop() || 'download')}"`;
 
       res.writeHead(200, {
         'content-type': contentType,
@@ -433,7 +451,8 @@ const server = http.createServer(async (req, res) => {
           return;
         }
         const objMeta = readMeta(bucketName, objectName);
-        if (signature && objMeta && objMeta.tusToken && signature !== objMeta.tusToken) {
+        const issued = objMeta && Array.isArray(objMeta.tusTokens) ? objMeta.tusTokens : [];
+        if (!signature || (issued.length > 0 && !issued.includes(signature))) {
           sendJson(res, 401, { error: 'Invalid signature' });
           return;
         }
@@ -465,7 +484,11 @@ const server = http.createServer(async (req, res) => {
       const meta = readTusMeta(uploadId);
       if (!meta) { sendJson(res, 404, { error: 'Upload not found' }); return; }
       const signature = String(req.headers['x-signature'] || '');
-      if (meta.token && signature !== meta.token) {
+      // Accept any token legitimately issued for this object (resume re-signs
+      // and mints a fresh one); forged/unrelated tokens are rejected.
+      const objMeta = readMeta(meta.bucketName || DEFAULT_BUCKET, meta.objectName || '');
+      const issued = objMeta && Array.isArray(objMeta.tusTokens) ? objMeta.tusTokens : [];
+      if (!signature || !(issued.includes(signature) || signature === meta.token)) {
         sendJson(res, 401, { error: 'Invalid signature' });
         return;
       }
@@ -495,7 +518,9 @@ const server = http.createServer(async (req, res) => {
           const objDir = ObjectDir(meta.bucketName || DEFAULT_BUCKET, meta.objectName || '');
           fs.mkdirSync(objDir, { recursive: true });
           fs.writeFileSync(pth.join(objDir, 'data'), data);
+          const prevMeta = readMeta(meta.bucketName || DEFAULT_BUCKET, meta.objectName || '') || {};
           writeMeta(meta.bucketName || DEFAULT_BUCKET, meta.objectName || '', {
+            ...prevMeta,
             owner: 'local-emulator',
             uploadedAt: new Date().toISOString(),
             contentType: meta.contentType || 'application/octet-stream',
