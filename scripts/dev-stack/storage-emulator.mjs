@@ -301,7 +301,7 @@ const server = http.createServer(async (req, res) => {
     // Remove object(s). Body: { prefixes: ['path1', 'path2'] }
     // Installed @supabase/storage-js remove() POSTs to /object/<bucketId>
     // (bucket-relative keys); legacy /object/remove carries "<bucket>/<prefix>".
-    if (req.method === 'POST' && parts[0] === 'object' && (parts[1] === 'remove' || parts.length === 2)) {
+    if ((req.method === 'POST' || req.method === 'DELETE') && parts[0] === 'object' && (parts[1] === 'remove' || parts.length === 2)) {
       const scopedBucket = parts[1] === 'remove' ? null : parts[1];
       if (scopedBucket && !req.headers['authorization'] && !req.headers['apikey']) {
         sendJson(res, 401, { error: 'Missing authorization' });
