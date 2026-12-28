@@ -149,31 +149,34 @@ async function apiUpload(
     // Use fetch with explicit PUT method to avoid TypeError.
     const put = await request.fetch(init.uploadUrl as string, {
       method: 'PUT',
+      headers: { 'content-type': init.mimeType },
       body: body,
     });
     expect(put.status(), await put.text()).toBe(200);
   } else {
-    // Multipart/TUS: the test simulates upload via the TUS resumable protocol.
-    // Since the server returns partUrls as an empty array (TUS uses a single upload
-    // session rather than per-part URLs), we simulate a simple single-PUT-per-part
-    // flow using the first part URL if available, or fall back to a simple check.
-    // In a full TUS implementation, each part would be uploaded via PATCH with
-    // tus-resumable / upload-offset / x-signature headers.
-    if (init.partUrls.length > 0 && init.partUrls[0].url) {
-      const partSize = init.partSizeBytes as number;
-      const start = 0;
-      const end = Math.min(body.length, start + partSize);
-      const put = await request.fetch(init.partUrls[0].url, {
-        method: 'PUT',
-        body: body.subarray(start, end),
+    // Multipart/TUS: HEAD for the server offset, then PATCH each chunk with
+    // upload-offset + x-signature, reporting each part as its boundary lands.
+    const partSize = init.partSizeBytes as number;
+    const tusUrl = init.uploadUrl as string;
+    const tusHeaders = { ...(init.uploadHeaders ?? {}), 'tus-resumable': '1.0.0.0' };
+    const head = await request.fetch(tusUrl, { method: 'HEAD', headers: tusHeaders });
+    expect(head.status(), await head.text()).toBe(200);
+    let offset = Number(head.headers()['upload-offset'] ?? 0);
+    while (offset < body.length) {
+      const partNumber = Math.floor(offset / partSize) + 1;
+      const end = Math.min(body.length, partNumber * partSize);
+      const patched = await request.fetch(tusUrl, {
+        method: 'PATCH',
+        headers: { ...tusHeaders, 'upload-offset': String(offset) },
+        data: body.subarray(offset, end),
       });
-      expect(put.status(), await put.text()).toBe(200);
+      expect(patched.status(), await patched.text()).toBe(204);
+      offset = Number(patched.headers()['upload-offset'] ?? end);
+      const report = await request.post(`/api/upload-sessions/${init.sessionId}/part-complete`, {
+        data: { partNumber },
+      });
+      expect(report.status(), await report.text()).toBe(200);
     }
-    // Report completion
-    const report = await request.post(`/api/upload-sessions/${init.sessionId}/part-complete`, {
-      data: { partNumber: 1, etag: 'dummy-etag' },
-    });
-    expect(report.status(), await report.text()).toBe(200);
   }
   const file = await readData<ApiFile>(await request.post(`/api/upload-sessions/${init.sessionId}/complete`), 200);
   expect(file.sizeBytes, `${fileName} (${mimeType})`).toBe(body.length);
@@ -459,7 +462,7 @@ test('Large multipart upload is resumable after a network interruption and a ful
   const partRequests: number[] = [];
   await page.route(`${STORAGE_ORIGIN}/**`, async (route) => {
     const req = route.request();
-    if (req.method() !== 'PUT') {
+    if (req.method() !== 'PATCH') {
       await route.continue();
       return;
     }
@@ -993,8 +996,11 @@ test('Maintenance pass expires old files and aborts abandoned uploads, cleaning 
   );
   expect(abandonedInit.mode).toBe('multipart');
   expect(abandonedInit.partCount).toBe(2);
-  const partOne = await page.request.put(abandonedInit.partUrls[0].url, { data: abandonedBody.subarray(0, abandonedInit.partSizeBytes as number) });
-  expect(partOne.status()).toBe(200);
+  const partOne = await page.request.patch(abandonedInit.uploadUrl as string, {
+    headers: { ...(abandonedInit.uploadHeaders ?? {}), 'upload-offset': '0', 'tus-resumable': '1.0.0.0' },
+    data: abandonedBody.subarray(0, abandonedInit.partSizeBytes as number),
+  });
+  expect(partOne.status()).toBe(204);
   const abandonedKey = `rooms/${roomId}/${abandonedInit.fileId}`;
   const abandonedRow = await dbQuery<{ multipart_upload_id: string }>(`select multipart_upload_id from public.files where id = $1`, [abandonedInit.fileId]);
   const multipartUploadId = abandonedRow[0].multipart_upload_id;

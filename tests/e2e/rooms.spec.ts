@@ -863,12 +863,17 @@ test.describe('Maintenance guest-session cleanup', () => {
       const created = await guestPage.request.post('/api/guest/session', { data: { displayName: 'Owner Guest' } });
       expect(created.status(), await created.text()).toBe(201);
       const room = await createRoomViaApi(guestPage.request, 'Guest Owned Room');
-      roomId = room.id;
+      roomId = room.room.id;
 
       const [session] = await dbQuery<{ guest_id: string }>(
         `select guest_id from public.guest_sessions order by created_at desc limit 1`,
       );
       guestId = session.guest_id;
+
+      // The room must really be owned by this guest before cleanup runs —
+      // otherwise the ban-preservation assertions below prove nothing.
+      const [owned] = await dbQuery<{ owner_id: string }>(`select owner_id from public.rooms where id = $1`, [roomId]);
+      expect(owned.owner_id).toBe(guestId);
 
       // Expire + revoke the guest, then run maintenance.
       await dbQuery(`alter table public.guest_sessions drop constraint guest_sessions_expire_future`);
@@ -889,10 +894,17 @@ test.describe('Maintenance guest-session cleanup', () => {
         [guestId],
       );
       expect(after.identity_revoked_at).toBeTruthy();
-      const [authUser] = await dbQuery<{ count: string }>('select count(*)::text as count from auth.users where id = $1', [guestId]);
+      const [authUser] = await dbQuery<{ count: string; banned_until: string | null }>(
+        'select count(*)::text as count, max(banned_until)::text as banned_until from auth.users where id = $1',
+        [guestId],
+      );
       expect(authUser.count).toBe('1');
+      expect(authUser.banned_until).toBeTruthy();
       const [roomAfter] = await dbQuery<{ count: string }>('select count(*)::text as count from public.rooms where id = $1', [roomId]);
       expect(roomAfter.count).toBe('1');
+      // The registered user is untouched by guest cleanup.
+      const [registered] = await dbQuery<{ count: string }>(`select count(*)::text as count from auth.users where email = $1`, [user.email]);
+      expect(registered.count).toBe('1');
     } finally {
       if (guestId) {
         await dbQuery(`delete from public.guest_sessions where guest_id = $1`, [guestId]).catch(() => undefined);
