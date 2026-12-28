@@ -264,13 +264,25 @@ async function signDownloadUrl(params: {
   const inline = params.mode === 'inline' && isSafeInlineMime(params.mimeType);
 
   try {
+    // Attachment downloads carry the file name (storage-js `download` option)
+    // plus explicit response overrides: disposition always, and a safe
+    // content type for unsafe types so HTML/SVG can never render as a page.
+    const safeName = params.fileName.replace(/["\r\n]/g, '');
     const result = await admin.storage.from(bucket).createSignedUrl(params.storageKey, params.expiresIn, {
-      download: !inline,
+      download: inline ? false : safeName,
     });
     if (result.error || !result.data?.signedUrl) {
       throw new Error('STORAGE_ERROR: File storage did not respond as expected.');
     }
-    return result.data.signedUrl;
+    let url = result.data.signedUrl;
+    if (!inline) {
+      const sep = url.includes('?') ? '&' : '?';
+      url += `${sep}response-content-disposition=${encodeURIComponent(`attachment; filename="${safeName}"`)}`;
+      if (!isSafeInlineMime(params.mimeType)) {
+        url += '&response-content-type=application%2Foctet-stream';
+      }
+    }
+    return url;
   } catch {
     throw new Error('STORAGE_ERROR: File storage did not respond as expected.');
   }
