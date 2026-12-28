@@ -616,12 +616,11 @@ async function handleAdmin(req, res, url, pathname) {
       if (body.ban_duration === 'none') {
         updates.push('banned_until = null');
       } else {
-        const hours = /^(\d+)h$/.exec(body.ban_duration);
-        // GoTrue durations like "876000h" mean hours — push bare digits.
-        values.push(hours ? hours[1] : body.ban_duration);
-        updates.push(hours
-          ? `banned_until = now() + ($${values.length} || ' hours')::interval`
-          : `banned_until = now() + $${values.length}::interval`);
+        // GoTrue ban_duration format: "<n>h" or "<n>d" (e.g. "876000h").
+        const m = /^(\d+)([hd])$/.exec(body.ban_duration);
+        if (!m) throw new Error(`invalid ban_duration: ${body.ban_duration}`);
+        values.push(m[1]);
+        updates.push(`banned_until = now() + ($${values.length} || ' hours')::interval`);
       }
     }
     if (body.user_metadata && typeof body.user_metadata === 'object') {

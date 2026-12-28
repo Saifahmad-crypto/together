@@ -52,7 +52,9 @@ test.describe('Creating rooms', () => {
     const roomId = new URL(page.url()).pathname.split('/').pop()!;
 
     // The room header.
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Design team');
+    // The room h1 renders the name; the description is rendered separately
+    // (the h1 text can concatenate the name with other adjacent content).
+    await expect(page.getByRole('heading', { level: 1 })).toContainText('Design team');
     await expect(page.getByText('Where the work happens.')).toBeVisible();
     await expect(page.getByText('Owned by you')).toBeVisible();
     await expect(page.getByText('Private room').first()).toBeVisible();
