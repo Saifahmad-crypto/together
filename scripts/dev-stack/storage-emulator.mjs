@@ -151,7 +151,9 @@ const server = http.createServer(async (req, res) => {
         // The signed URL pattern that the browser will PUT to:
         // ${PUBLIC_SUPABASE_URL}/storage/v1/object/upload/sign/<bucket>/<path>?token=<TOKEN>
         // We'll construct a relative URL that the app can combine with its PUBLIC_SUPABASE_URL.
-        const signedUrl = `http://${HOST}:${GATEWAY_PORT}/storage/v1/object/upload/sign/${bucketName}/${sanitizeForPath(objectName)}?token=${token}`;
+        // Relative like the real Storage API: supabase-js builds the final
+        // absolute signedUrl as `new URL(storageBase + this.url)`.
+        const signedUrl = `/storage/v1/object/upload/sign/${bucketName}/${sanitizeForPath(objectName)}?token=${token}`;
 
         // Also store the mapping so we can verify later
         writeMeta(bucketName, objectName, {

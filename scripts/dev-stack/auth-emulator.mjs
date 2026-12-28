@@ -607,6 +607,46 @@ async function handleAdmin(req, res, url, pathname) {
     if (result.rowCount === 0) return sendFailure(res, failure(404, 'user_not_found', 'User not found'));
     return json(res, 200, {});
   }
+  if (req.method === 'PUT') {
+    // PUT /auth/v1/admin/users/:id — updateUserById (ban_duration, metadata).
+    const body = await readJson(req);
+    const updates = [];
+    const values = [];
+    if (typeof body.ban_duration === 'string') {
+      values.push(body.ban_duration);
+      if (body.ban_duration === 'none') {
+        updates.push('banned_until = null');
+        values.pop();
+      } else {
+        const hours = /^(\d+)h$/.exec(body.ban_duration);
+        if (hours) {
+          updates.push(`banned_until = now() + ($${values.length} || ' hours')::interval`);
+        } else {
+          updates.push(`banned_until = now() + $${values.length}::interval`);
+        }
+      }
+    }
+    if (body.user_metadata && typeof body.user_metadata === 'object') {
+      values.push(JSON.stringify(body.user_metadata));
+      updates.push(`raw_user_meta_data = coalesce(raw_user_meta_data, '{}'::jsonb) || $${values.length}::jsonb`);
+    }
+    if (typeof body.email === 'string' && body.email) {
+      values.push(normalizeEmail(body.email));
+      updates.push(`email = $${values.length}`);
+    }
+    if (updates.length === 0) {
+      const existing = await pool.query('select * from auth.users where id = $1', [id]);
+      if (!existing.rows[0]) return sendFailure(res, failure(404, 'user_not_found', 'User not found'));
+      return json(res, 200, toUser(existing.rows[0]));
+    }
+    values.push(id);
+    const result = await pool.query(
+      `update auth.users set ${updates.join(', ')}, updated_at = now() where id = $${values.length} returning *`,
+      values,
+    );
+    if (!result.rows[0]) return sendFailure(res, failure(404, 'user_not_found', 'User not found'));
+    return json(res, 200, toUser(result.rows[0]));
+  }
   return sendFailure(res, failure(405, 'method_not_allowed', 'Method not allowed'));
 }
 

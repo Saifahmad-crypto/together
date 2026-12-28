@@ -53,8 +53,10 @@ create table if not exists auth.users (
   app_metadata jsonb not null default '{"provider":"email","providers":["email"]}'::jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  last_sign_in_at timestamptz
+  last_sign_in_at timestamptz,
+  banned_until timestamptz
 );
+alter table auth.users add column if not exists banned_until timestamptz;
 
 -- GoTrue-compatible helpers (hosted Supabase already defines these).
 create or replace function auth.uid()
