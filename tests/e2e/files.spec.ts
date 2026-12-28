@@ -41,6 +41,10 @@ const PNG_1X1 = Buffer.from(
 // proxy.mjs); these test-only diagnostics talk to the emulator directly on
 // its own port, which is how its /object/info and /__admin routes are shaped.
 const STORAGE_ORIGIN = `http://127.0.0.1:${Number(process.env.STORAGE_EMULATOR_PORT || 19002)}`;
+// Browser-facing storage origin (gateway proxy). TUS upload URLs point here,
+// so network interruption injection must intercept this origin, not the
+// emulator's direct port above.
+const GATEWAY_ORIGIN = (process.env.PUBLIC_SUPABASE_URL || 'http://127.0.0.1:54321').replace(/\/+$/, '');
 const BUCKET = process.env.R2_BUCKET || 'together-files';
 const MAINTENANCE_SECRET = process.env.MAINTENANCE_SECRET || 'together-local-maintenance-secret-change-me';
 
@@ -150,7 +154,7 @@ async function apiUpload(
     const put = await request.fetch(init.uploadUrl as string, {
       method: 'PUT',
       headers: { 'content-type': init.mimeType },
-      body: body,
+      data: body,
     });
     expect(put.status(), await put.text()).toBe(200);
   } else {
@@ -369,7 +373,7 @@ test('Shared Files manager: multi-file upload, duplicate names, search, sort, fi
   await expect.poll(() => img.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBe(1);
   const imgSrc = await img.getAttribute('src');
   // Supabase signed URLs contain a token parameter; check for it or AWS sigv4 format.
-  expect(imgSrc).toMatch(/\/token=|X-Amz-Signature=/);
+  expect(imgSrc).toMatch(/[?&]token=|X-Amz-Signature=/);
   const expiresMatch = imgSrc.match(/[?&]expiresIn=(\d+)/) || imgSrc.match(/X-Amz-Expires=(\d+)/);
   const expires = expiresMatch ? Number(expiresMatch[1]) : 0;
   expect(expires).toBeLessThanOrEqual(300);
@@ -460,7 +464,7 @@ test('Large multipart upload is resumable after a network interruption and a ful
 
   let blockPart2 = true;
   const partRequests: number[] = [];
-  await page.route(`${STORAGE_ORIGIN}/**`, async (route) => {
+  await page.route(`${GATEWAY_ORIGIN}/storage/v1/upload/resumable/**`, async (route) => {
     const req = route.request();
     if (req.method() !== 'PATCH') {
       await route.continue();
@@ -555,7 +559,7 @@ test('Large multipart upload is resumable after a network interruption and a ful
   const keyRow = await dbQuery<{ storage_key: string }>(`select storage_key from public.files where id = $1`, [rows[0].id]);
   expect(pendingUploads.some((u) => u.key === keyRow[0].storage_key)).toBe(false);
 
-  await page.unroute(`${STORAGE_ORIGIN}/**`);
+  await page.unroute(`${GATEWAY_ORIGIN}/storage/v1/upload/resumable/**`);
   await context.close();
 });
 
