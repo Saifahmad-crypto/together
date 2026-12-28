@@ -751,7 +751,17 @@ export async function reportUploadPart(
   const chunkSize = Math.min(partSize, declared - chunkStart);
   const expectedOffset = chunkStart + chunkSize;
   const offset = await getTusOffset(session.r2_upload_id);
-  if (offset === null || chunkSize <= 0 || offset < expectedOffset) {
+  if (chunkSize <= 0) {
+    throw new ApiError(400, 'UPLOAD_VERIFICATION_FAILED', 'We couldn’t verify that upload part. Please try sending it again.');
+  }
+  if (offset === null) {
+    // The TUS session is gone because the final chunk already published the
+    // object atomically — verify against the published object instead.
+    const head = await headObject(file.storage_key);
+    if (!head || head.sizeBytes < expectedOffset) {
+      throw new ApiError(400, 'UPLOAD_VERIFICATION_FAILED', 'We couldn’t verify that upload part. Please try sending it again.');
+    }
+  } else if (offset < expectedOffset) {
     throw new ApiError(400, 'UPLOAD_VERIFICATION_FAILED', 'We couldn’t verify that upload part. Please try sending it again.');
   }
   const remote: UploadPartInfo = {
