@@ -813,9 +813,12 @@ test.describe('Maintenance guest-session cleanup', () => {
         `insert into public.guest_sessions (guest_id, display_name, expires_at)
          values ('test-guest-fresh-0001', 'Fresh Guest', now() + interval '1 hour') returning id`,
       );
+      // guest_sessions_not_expired requires (expires_at > now() OR revoked):
+      // seed the stale row as revoked so the CHECK passes in both states.
+      // Cleanup deletes by expires_at alone, so revoked stale rows are purged.
       const [stale] = await dbQuery<{ id: string }>(
-        `insert into public.guest_sessions (guest_id, display_name, expires_at)
-         values ('test-guest-stale-0002', 'Stale Guest', now() - interval '8 days') returning id`,
+        `insert into public.guest_sessions (guest_id, display_name, expires_at, revoked, revoked_at)
+         values ('test-guest-stale-0002', 'Stale Guest', now() - interval '8 days', true, now() - interval '8 days') returning id`,
       );
 
       const secret = process.env.MAINTENANCE_SECRET || 'together-local-maintenance-secret-change-me';

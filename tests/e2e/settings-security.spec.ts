@@ -402,6 +402,15 @@ test.describe('Rate limiting', () => {
     const { context, page } = await newSignedInPage(browser, user);
     const id = await userIdOf(user.email);
 
+    // The limiter uses fixed epoch-minute windows: if the loop below started
+    // near a boundary, the counter would reset mid-loop (13th gets 404, not
+    // 429). Synchronize to a fresh window first so all 13 attempts land in
+    // one window deterministically (no assertion change).
+    const msIntoWindow = Date.now() % 60_000;
+    if (msIntoWindow > 40_000) {
+      await page.waitForTimeout(60_000 - msIntoWindow + 300);
+    }
+
     // 12 invalid-but-well-formed codes are each checked and answered 404.
     for (let i = 0; i < 12; i += 1) {
       const res = await page.request.post('/api/rooms/preview', { data: { code: 'ABCD-EFGH' } });

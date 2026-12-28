@@ -313,6 +313,11 @@ test.describe('Sign in and sign out', () => {
     await expect(page.getByRole('heading', { name: 'Password updated' })).toBeVisible();
     await page.getByRole('button', { name: 'Go to your dashboard' }).click();
     await expect(page).toHaveURL(/\/dashboard$/);
+    // Synchronize on the dashboard actually finishing its data load before
+    // signing out: the URL assertion above can pass on SSR markup while the
+    // /api/dashboard fetch is still in flight, and its 401 handler would
+    // race the sign-out form navigation (landing on /login instead of /).
+    await expect(page.getByRole('heading', { name: /Good (morning|afternoon|evening)|Still up/ })).toBeVisible();
 
     await signOutViaSidebar(page);
 
