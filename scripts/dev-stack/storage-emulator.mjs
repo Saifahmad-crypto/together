@@ -4,14 +4,14 @@
 // Implements the Supabase Storage API routes that the app's server-side
 // storage adapter uses (via the JS SDK with admin client):
 //
-//   POST /object/upload/sign/:bucketName/*       → create signed upload URL
-//   PUT /upload/sign/:bucketName/*?token=…       → upload object via signed URL
-//   GET /sign/:bucketName/*                      → create signed download URL
-//   GET /object/info/:path                       → head object metadata
-//   POST /object/remove                          → remove object(s)
-//   GET /object/download/:path                   → download object
-//   GET /storage/v1/upload/resumable/sign        → create resumable TUS upload
-//   PUT/POST/HEAD/DELETE /storage/v1/upload/…    → TUS resumable operations
+//   POST /object/upload/sign/:bucketName/*       â†’ create signed upload URL
+//   PUT /upload/sign/:bucketName/*?token=â€¦       â†’ upload object via signed URL
+//   GET /sign/:bucketName/*                      â†’ create signed download URL
+//   GET /object/info/:path                       â†’ head object metadata
+//   POST /object/remove                          â†’ remove object(s)
+//   GET /object/download/:path                   â†’ download object
+//   GET /storage/v1/upload/resumable/sign        â†’ create resumable TUS upload
+//   PUT/POST/HEAD/DELETE /storage/v1/upload/â€¦    â†’ TUS resumable operations
 //
 // The emulator stores data on disk under <STACK_DIR>/storage-data/<bucket>/.
 // It does NOT use s3rver; it speaks the Supabase Storage API directly.
@@ -26,31 +26,35 @@
 // /storage/v1/* to this emulator for the app to function.
 
 import fs from 'node:fs';
-import path from 'node:path';
+import pth from 'node:path';
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 
 const require = createRequire(import.meta.url);
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(__dirname, '..', '..');
+const __dirname = pth.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = pth.resolve(__dirname, '..', '..');
 
-// ── Configuration ──────────────────────────────────────────────────────────
-const STACK_DIR = process.env.TOGETHER_STACK_DIR || path.join(os.tmpdir(), 'opencode', 'sb-local');
-const STORAGE_DATA_DIR = process.env.STORAGE_EMULATOR_DATA_DIR || path.join(STACK_DIR, 'storage-data');
+// â”€â”€ Configuration â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+const STACK_DIR = process.env.TOGETHER_STACK_DIR || pth.join(os.tmpdir(), 'opencode', 'sb-local');
+const STORAGE_DATA_DIR = process.env.STORAGE_EMULATOR_DATA_DIR || pth.join(STACK_DIR, 'storage-data');
 const PORT = Number(process.env.STORAGE_EMULATOR_PORT || 19002); // separate from S3 emulator
 const HOST = '127.0.0.1';
+// Gateway (proxy) port: signed upload URLs are returned absolute via the
+// gateway origin so browser PUTs route proxy -> emulator (a relative URL
+// would resolve against the app origin and 404).
+const GATEWAY_PORT = Number(process.env.PROXY_PORT || 54321);
 const DEFAULT_BUCKET = 'together-files';
 
 // Ensure data directory exists
 fs.mkdirSync(STORAGE_DATA_DIR, { recursive: true });
 
-const BucketDir = (bucket) => path.join(STORAGE_DATA_DIR, bucket);
-const ObjectDir = (bucket, key) => path.join(BucketDir(bucket), sanitizeForPath(key));
-const MetaFile = (bucket, key) => path.join(ObjectDir(bucket, key), '.meta');
+const BucketDir = (bucket) => pth.join(STORAGE_DATA_DIR, bucket);
+const ObjectDir = (bucket, key) => pth.join(BucketDir(bucket), sanitizeForPath(key));
+const MetaFile = (bucket, key) => pth.join(ObjectDir(bucket, key), '.meta');
 
-// ── Helpers ──────────────────────────────────────────────────────────────────
+// â”€â”€ Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 function sanitizeForPath(key) {
   return encodeURIComponent(key).replace(/[!'()*]/g, function (c) {
@@ -78,7 +82,7 @@ function deleteMeta(bucket, key) {
   try { fs.unlinkSync(f); } catch {}
 }
 
-// ── HTTP server ──────────────────────────────────────────────────────────────
+// â”€â”€ HTTP server â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 function corsResponse(res, origin) {
   const allowOrigin = origin || '*';
@@ -97,9 +101,19 @@ function sendJson(res, status, body, extraHeaders = {}) {
 
 const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin;
-  let path = req.url || '/';
-  if (path.startsWith('/')) path = path.slice(1);
-  const parts = path.split('/').filter(Boolean);
+  // Parse path + query properly (Node's req has no .query property; without
+  // this, `?token=â€¦` was glued onto the last path segment and token checks
+  // always failed).
+  const parsedUrl = new URL(req.url || '/', 'http://127.0.0.1');
+  req.query = Object.fromEntries(parsedUrl.searchParams.entries());
+  // Keep the leading slash on `path` (TUS route comparisons include it);
+  // `parts` is derived from the slash-stripped form.
+  const path = parsedUrl.pathname;
+  // Decode %2F-style encoded segments so keys derived from signed URLs
+  // (which percent-encode slashes) match keys derived from plain paths.
+  const parts = path.replace(/^\//, '').split('/').filter(Boolean).map((seg) => {
+    try { return decodeURIComponent(seg); } catch { return seg; }
+  });
 
   // CORS preflight
   if (req.method === 'OPTIONS') {
@@ -112,7 +126,7 @@ const server = http.createServer(async (req, res) => {
   corsResponse(res, origin);
 
   try {
-    // ── POST /object/upload/sign/:bucketName/* ──────────────────────────
+    // â”€â”€ POST /object/upload/sign/:bucketName/* â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     // Create a signed upload URL. Body: { upsert?: boolean, contentType?: string, ... }
     // Returns: { url: '...?token=...', token: '<jwt>' }
     if (req.method === 'POST' && parts[0] === 'object' && parts[1] === 'upload' && parts[2] === 'sign') {
@@ -137,7 +151,7 @@ const server = http.createServer(async (req, res) => {
         // The signed URL pattern that the browser will PUT to:
         // ${PUBLIC_SUPABASE_URL}/storage/v1/object/upload/sign/<bucket>/<path>?token=<TOKEN>
         // We'll construct a relative URL that the app can combine with its PUBLIC_SUPABASE_URL.
-        const signedUrl = `/storage/v1/object/upload/sign/${bucketName}/${sanitizeForPath(objectName)}?token=${token}`;
+        const signedUrl = `http://${HOST}:${GATEWAY_PORT}/storage/v1/object/upload/sign/${bucketName}/${sanitizeForPath(objectName)}?token=${token}`;
 
         // Also store the mapping so we can verify later
         writeMeta(bucketName, objectName, {
@@ -155,7 +169,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // ── PUT /object/upload/sign/:bucketName/* ───────────────────────────
+    // â”€â”€ PUT /object/upload/sign/:bucketName/* â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     // Upload object via signed URL (also accepts legacy /upload/sign/...).
     // Query: token=...  Body: file contents (raw; supabase-js sends raw).
     if (req.method === 'PUT' && ((parts[0] === 'upload' && parts[1] === 'sign') || (parts[0] === 'object' && parts[1] === 'upload' && parts[2] === 'sign'))) {
@@ -186,7 +200,7 @@ const server = http.createServer(async (req, res) => {
           // Store the object data
           const objDir = ObjectDir(bucketName, objectName);
           fs.mkdirSync(objDir, { recursive: true });
-          fs.writeFileSync(path.join(objDir, 'data'), body);
+          fs.writeFileSync(pth.join(objDir, 'data'), body);
           // Update metadata with size and content type
           writeMeta(bucketName, objectName, {
             ...meta,
@@ -205,7 +219,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // ── POST /object/sign/:bucketName/* ─────────────────────────────────
+    // â”€â”€ POST /object/sign/:bucketName/* â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     // Create a signed download URL (supabase-js createSignedUrl). Body:
     // { expiresIn }. Returns { signedURL } pointing at /object/authenticated.
     if (req.method === 'POST' && parts[0] === 'object' && parts[1] === 'sign') {
@@ -224,13 +238,13 @@ const server = http.createServer(async (req, res) => {
         const token = crypto.randomBytes(32).toString('base64url');
         const expiresIn = Number(parsed.expiresIn) || 300;
         sendJson(res, 200, {
-          signedURL: `${HOST}:${PORT}/object/authenticated/${bucketName}/${sanitizeForPath(objectName)}?token=${token}&expiresIn=${expiresIn}`,
+          signedURL: `http://${HOST}:${PORT}/object/authenticated/${bucketName}/${sanitizeForPath(objectName)}?token=${token}&expiresIn=${expiresIn}`,
         });
       });
       return;
     }
 
-    // ── GET /sign/:bucketName/* ────────────────────────────────────────
+    // â”€â”€ GET /sign/:bucketName/* â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     // Create a signed download URL. Body: { expiresIn: number, ... }
     // Returns: { signedURL: '...?token=...' }
     if (req.method === 'GET' && parts[0] === 'sign') {
@@ -239,7 +253,7 @@ const server = http.createServer(async (req, res) => {
       const expiresIn = Number(req.query?.expiresIn) || 300;
 
       const token = crypto.randomBytes(32).toString('base64url');
-      const signedURL = `${HOST}:${PORT}/object/authenticated/${bucketName}/${sanitizeForPath(objectName)}?token=${token}&expiresIn=${expiresIn}`;
+      const signedURL = `http://${HOST}:${PORT}/object/authenticated/${bucketName}/${sanitizeForPath(objectName)}?token=${token}&expiresIn=${expiresIn}`;
 
       sendJson(res, 200, {
         signedURL,
@@ -247,8 +261,8 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // ── GET /object/info/:path ─────────────────────────────────────────
-    // Head object — returns size, contentType, etag
+    // â”€â”€ GET /object/info/:path â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // Head object â€” returns size, contentType, etag
     if (req.method === 'GET' && parts[0] === 'object' && parts[1] === 'info') {
       const bucketName = parts[2] || DEFAULT_BUCKET;
       const objectName = parts.slice(3).join('/') || '';
@@ -268,7 +282,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // ── POST /object/remove ────────────────────────────────────────────
+    // â”€â”€ POST /object/remove â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     // Remove object(s). Body: { prefixes: ['path1', 'path2'] }
     if (req.method === 'POST' && parts[0] === 'object' && parts[1] === 'remove') {
       let body = '';
@@ -297,7 +311,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // ── GET /object/authenticated/:bucket/* ────────────────────────────
+    // â”€â”€ GET /object/authenticated/:bucket/* â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     // Serve the object for download with token validation
     if (req.method === 'GET' && parts[0] === 'object' && parts[1] === 'authenticated') {
       const bucketName = parts[2] || DEFAULT_BUCKET;
@@ -312,7 +326,7 @@ const server = http.createServer(async (req, res) => {
 
       // Read the object data
       const objDir = ObjectDir(bucketName, objectName);
-      const dataFile = path.join(objDir, 'data');
+      const dataFile = pth.join(objDir, 'data');
       if (!fs.existsSync(dataFile)) {
         sendJson(res, 404, { error: 'Object data not found' });
         return;
@@ -331,12 +345,12 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // ── GET /object/:bucketName/* (plain download, supabase-js download()) ──
+    // â”€â”€ GET /object/:bucketName/* (plain download, supabase-js download()) â”€â”€
     if (req.method === 'GET' && parts[0] === 'object' && parts[1] && !['info', 'remove', 'authenticated', 'sign', 'upload'].includes(parts[1])) {
       const bucketName = parts[1];
       const objectName = parts.slice(2).join('/') || '';
       const meta = readMeta(bucketName, objectName);
-      const dataFile = path.join(ObjectDir(bucketName, objectName), 'data');
+      const dataFile = pth.join(ObjectDir(bucketName, objectName), 'data');
       if (!meta || !fs.existsSync(dataFile)) {
         sendJson(res, 404, { error: 'Object not found' });
         return;
@@ -347,14 +361,14 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // ── GET /__admin/uploads (test diagnostic: in-progress TUS uploads) ──
+    // â”€â”€ GET /__admin/uploads (test diagnostic: in-progress TUS uploads) â”€â”€
     if (req.method === 'GET' && path === '/__admin/uploads') {
       const uploads = [];
       const scan = (dir) => {
         let entries = [];
         try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
         for (const e of entries) {
-          const full = path.join(dir, e.name);
+          const full = pth.join(dir, e.name);
           if (e.isDirectory()) scan(full);
           else if (e.name === '.meta') {
             try {
@@ -369,8 +383,8 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // ── TUS Resumable endpoints ────────────────────────────────────────
-    // POST /storage/v1/upload/resumable/sign ────────────────────────────
+    // â”€â”€ TUS Resumable endpoints â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // POST /storage/v1/upload/resumable/sign â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     if (req.method === 'POST' && path === '/storage/v1/upload/resumable/sign') {
       let body = '';
       req.on('data', chunk => body += chunk);
@@ -414,7 +428,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // PUT /storage/v1/upload/resumable/:uploadId ────────────────────────
+    // PUT /storage/v1/upload/resumable/:uploadId â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     // Upload a chunk
     if (req.method === 'PUT' && path.startsWith('/storage/v1/upload/resumable/')) {
       const uploadId = path.slice('/storage/v1/upload/resumable/'.length);
@@ -434,7 +448,7 @@ const server = http.createServer(async (req, res) => {
         // Append the chunk
         const objDir = ObjectDir(DEFAULT_BUCKET, `${meta.objectName || ''}/.tus`);
         fs.mkdirSync(objDir, { recursive: true });
-        const chunkPath = path.join(objDir, `chunk-${uploadOffset}`);
+        const chunkPath = pth.join(objDir, `chunk-${uploadOffset}`);
         fs.writeFileSync(chunkPath, body, 'utf8');
 
         // Update offset
@@ -451,7 +465,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // HEAD /storage/v1/upload/resumable/:uploadId ──────────────────────
+    // HEAD /storage/v1/upload/resumable/:uploadId â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     if (req.method === 'HEAD' && path.startsWith('/storage/v1/upload/resumable/')) {
       const uploadId = path.slice('/storage/v1/upload/resumable/'.length);
       const xSignature = req.headers['x-signature'] || '';
@@ -469,7 +483,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // DELETE /storage/v1/upload/resumable/:uploadId ────────────────────
+    // DELETE /storage/v1/upload/resumable/:uploadId â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     if (req.method === 'DELETE' && path.startsWith('/storage/v1/upload/resumable/')) {
       const uploadId = path.slice('/storage/v1/upload/resumable/'.length);
       // Remove the upload
@@ -478,7 +492,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // ── Default: 404 ───────────────────────────────────────────────────
+    // â”€â”€ Default: 404 â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     sendJson(res, 404, { error: 'Not found' });
   } catch (e) {
     console.error('storage-emulator error:', e);
@@ -493,12 +507,12 @@ server.listen(PORT, HOST, () => {
   console.log(`  Bucket: ${DEFAULT_BUCKET}`);
   console.log(`  Data dir: ${STORAGE_DATA_DIR}`);
   console.log(`  Routes:`);
-  console.log(`    POST   /object/upload/sign/:bucket/*          → signed upload URL`);
-  console.log(`    PUT    /upload/sign/:bucket/*?token=…         → upload via signed URL`);
-  console.log(`    GET    /sign/:bucket/*                        → signed download URL`);
-  console.log(`    GET    /object/info/:path                     → head object metadata`);
-  console.log(`    POST   /object/remove                         → remove object(s)`);
-  console.log(`    GET    /object/authenticated/:bucket/*        → download object`);
-  console.log(`    POST   /storage/v1/upload/resumable/sign       → create TUS upload`);
-  console.log(`    PUT/PATCH/HEAD/DELETE /storage/v1/upload/…    → TUS resumable ops`);
+  console.log(`    POST   /object/upload/sign/:bucket/*          â†’ signed upload URL`);
+  console.log(`    PUT    /upload/sign/:bucket/*?token=â€¦         â†’ upload via signed URL`);
+  console.log(`    GET    /sign/:bucket/*                        â†’ signed download URL`);
+  console.log(`    GET    /object/info/:path                     â†’ head object metadata`);
+  console.log(`    POST   /object/remove                         â†’ remove object(s)`);
+  console.log(`    GET    /object/authenticated/:bucket/*        â†’ download object`);
+  console.log(`    POST   /storage/v1/upload/resumable/sign       â†’ create TUS upload`);
+  console.log(`    PUT/PATCH/HEAD/DELETE /storage/v1/upload/â€¦    â†’ TUS resumable ops`);
 });

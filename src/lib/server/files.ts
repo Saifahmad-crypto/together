@@ -1404,10 +1404,19 @@ async function revokeExpiredGuestIdentities(
       summary.expiredGuestIdentities += 1;
     };
     try {
+      // Malformed (non-UUID) guest ids can never exist in Supabase Auth —
+      // no API call needed; treat as identity-gone so the row can purge.
+      if (!UUID_RE.test(row.guest_id)) {
+        await markDone();
+        continue;
+      }
       const { data: userData, error: userError } = await admin.auth.admin.getUserById(row.guest_id);
       if (userError || !userData?.user) {
-        // 404 = identity already gone (e.g. explicit revoke deleted it): done.
-        if ((userError as { status?: number } | null)?.status === 404) {
+        // 404 = already gone; 400 = invalid id rejected by Auth. Both are
+        // confirmed identity-gone. Anything else (429/5xx/network/timeout)
+        // is transient: leave unmarked and retry on the next pass.
+        const status = (userError as { status?: number } | null)?.status;
+        if (status === 404 || status === 400) {
           await markDone();
         } else {
           console.error('[maintenance] guest identity lookup failed', { guestId: row.guest_id, error: userError?.message });

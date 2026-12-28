@@ -848,6 +848,63 @@ test.describe('Maintenance guest-session cleanup', () => {
 
     await context.close();
   });
+
+  test('expired guest-owner identity is revoked without deleting their room or auth user', async ({ browser }) => {
+    const user = makeUser('maint-guest-owner', 'Ollie Maint');
+    const { context, page } = await newSignedInPage(browser, user);
+
+    const guestContext = await browser.newContext();
+    const guestPage = await guestContext.newPage();
+    let guestId = '';
+    let roomId = '';
+    try {
+      const created = await guestPage.request.post('/api/guest/session', { data: { displayName: 'Owner Guest' } });
+      expect(created.status(), await created.text()).toBe(201);
+      const room = await createRoomViaApi(guestPage.request, 'Guest Owned Room');
+      roomId = room.id;
+
+      const [session] = await dbQuery<{ guest_id: string }>(
+        `select guest_id from public.guest_sessions order by created_at desc limit 1`,
+      );
+      guestId = session.guest_id;
+
+      // Expire + revoke the guest, then run maintenance.
+      await dbQuery(`alter table public.guest_sessions drop constraint guest_sessions_expire_future`);
+      await dbQuery(
+        `update public.guest_sessions set expires_at = now() - interval '1 minute', revoked = true, revoked_at = now() where guest_id = $1`,
+        [guestId],
+      );
+      const secret = process.env.MAINTENANCE_SECRET || 'together-local-maintenance-secret-change-me';
+      const res = await page.request.post('/api/maintenance/process', {
+        headers: { authorization: `Bearer ${secret}` },
+      });
+      expect(res.status(), await res.text()).toBe(200);
+
+      // Identity cleanup completed, but the room and the auth identity survive
+      // (owner guests are banned, never deleted — deleting would cascade the room).
+      const [after] = await dbQuery<{ identity_revoked_at: string | null }>(
+        `select identity_revoked_at from public.guest_sessions where guest_id = $1`,
+        [guestId],
+      );
+      expect(after.identity_revoked_at).toBeTruthy();
+      const [authUser] = await dbQuery<{ count: string }>('select count(*)::text as count from auth.users where id = $1', [guestId]);
+      expect(authUser.count).toBe('1');
+      const [roomAfter] = await dbQuery<{ count: string }>('select count(*)::text as count from public.rooms where id = $1', [roomId]);
+      expect(roomAfter.count).toBe('1');
+    } finally {
+      if (guestId) {
+        await dbQuery(`delete from public.guest_sessions where guest_id = $1`, [guestId]).catch(() => undefined);
+      }
+      await dbQuery(
+        `alter table public.guest_sessions add constraint guest_sessions_expire_future check (expires_at > now())`,
+      ).catch(() => undefined);
+      if (roomId) await dbQuery(`delete from public.rooms where id = $1`, [roomId]).catch(() => undefined);
+      if (guestId) await dbQuery(`delete from auth.users where id = $1`, [guestId]).catch(() => undefined);
+      await guestContext.close();
+    }
+
+    await context.close();
+  });
 });
 
 test.afterAll(async () => {

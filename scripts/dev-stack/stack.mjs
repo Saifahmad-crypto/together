@@ -328,6 +328,8 @@ async function startServices() {
         TOGETHER_STACK_DIR: STACK_DIR,
         STORAGE_EMULATOR_PORT: String(STORAGE_EMULATOR_PORT),
         STORAGE_EMULATOR_DATA_DIR: STORAGE_EMULATOR_DATA_DIR,
+        // Emulator returns absolute signed-upload URLs via the gateway origin.
+        PROXY_PORT: String(PROXY_PORT),
       },
     });
     pids['storage-emulator'] = proc.pid;
