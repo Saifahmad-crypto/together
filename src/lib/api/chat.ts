@@ -104,7 +104,7 @@ export function subscribeMessages(
     return () => {};
   }
   const channel = supabase
-    .channel(`room:${roomId}`)
+    .channel(`room:${roomId}`, { config: { private: true } })
     .on(
       'postgres_changes',
       { event: 'INSERT', schema: 'public', table: 'messages', filter: `room_id=eq.${roomId}` },
@@ -133,7 +133,7 @@ export function subscribeTyping(
     return () => {};
   }
   const channel = supabase
-    .channel(`room:${roomId}:typing`)
+    .channel(`room:${roomId}:typing`, { config: { private: true } })
     .on('broadcast', { event: 'typing' }, ({ payload }: { payload: { userId?: string; isTyping?: boolean } }) => {
       if (payload?.userId) {
         onTyping({ userId: payload.userId, startedAt: new Date().toISOString(), isTyping: Boolean(payload.isTyping) });
@@ -152,7 +152,15 @@ export async function reportTyping(roomId: string, isTyping: boolean): Promise<v
   const { data } = await supabase.auth.getUser();
   const userId = data.user?.id;
   if (!userId) return;
-  const channel = supabase.channel(`room:${roomId}:typing`);
+  // Private channels are authorized by the caller's access token against
+  // realtime.messages RLS policies (migration #19; requires Realtime
+  // Authorization enabled in the dashboard). Identity always comes from
+  // the verified session above, never from caller-supplied input.
+  const { data: sessionData } = await supabase.auth.getSession();
+  if (sessionData.session) {
+    await supabase.realtime.setAuth(sessionData.session.access_token);
+  }
+  const channel = supabase.channel(`room:${roomId}:typing`, { config: { private: true } });
   await channel.send({ type: 'broadcast', event: 'typing', payload: { userId, isTyping } });
   void supabase.removeChannel(channel);
 }

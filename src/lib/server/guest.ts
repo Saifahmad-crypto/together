@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { APIContext } from 'astro';
 import type { User } from '@supabase/supabase-js';
-import { GUEST_MAX_ROOMS_CREATED, GUEST_MAX_ROOMS_JOINED, GUEST_SESSION_HOURS } from 'astro:env/server';
+import { FILES_ACCOUNT_QUOTA_BYTES, GUEST_MAX_ROOMS_CREATED, GUEST_MAX_ROOMS_JOINED, GUEST_SESSION_HOURS } from 'astro:env/server';
 import { createAdminClient, createRequestClient } from './supabase';
 import { ApiError } from './http';
 
@@ -90,6 +90,19 @@ export async function createGuestSession(
     // Roll back the orphan auth user so failed signups do not accumulate.
     await admin.auth.admin.deleteUser(userId).catch(() => undefined);
     throw new ApiError(500, 'STORAGE_ERROR', 'Could not start a guest session. Please try again.');
+  }
+
+  // M3: seed the guest-specific upload quota on the profile (created by the
+  // auth trigger) from the configured account quota. reserve_upload
+  // enforces it atomically; if this update fails the RPC falls back to the
+  // same configured default, so failure here is logged, never fatal.
+  const guestQuota = Number(FILES_ACCOUNT_QUOTA_BYTES) || 1024 * 1024 * 1024;
+  const { error: quotaError } = await admin
+    .from('profiles')
+    .update({ guest_upload_quota_bytes: guestQuota })
+    .eq('id', userId);
+  if (quotaError) {
+    console.warn('[guest] could not seed guest upload quota (RPC default still applies):', quotaError.message);
   }
 
   const supabase = createRequestClient(context.cookies, context.request.headers);

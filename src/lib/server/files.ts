@@ -1021,12 +1021,11 @@ async function recordDownloads(
   }));
   const { error } = await admin.from('file_downloads').insert(rows);
   if (error) throw error;
+  // Atomic increment in the database (migration #19) — no read-modify-write race.
   await Promise.all(
     files.map((file) =>
       admin
-        .from('files')
-        .update({ download_count: num(file.download_count) + 1 })
-        .eq('id', file.id)
+        .rpc('increment_file_download_count', { p_file_id: file.id })
         .then(({ error: updateError }) => {
           if (updateError) console.warn('[files] could not bump download_count:', updateError.message);
         }),
@@ -1360,8 +1359,100 @@ export interface MaintenanceSummary {
   requeuedJobs: number;
   reconciledFiles: number;
   expiredGuestSessions: number;
+  /** Guests whose Auth identity was banned/deleted by this pass (H1). */
+  expiredGuestIdentities: number;
+  /** Guests whose identity cleanup failed and will be retried next pass. */
+  guestIdentityFailures: number;
+  /** True when another isolate/invocation already holds the maintenance lock. */
+  maintenanceLockSkipped: boolean;
   jobs: { done: number; pending: number; failed: number; skipped: number };
   finishedAt: string;
+}
+
+/**
+ * Revoke expired/revoked guest Auth identities (H1, migration #19).
+ * Idempotent and retry-safe: each guest is processed independently; a
+ * failure leaves `identity_revoked_at` null so the next pass retries it.
+ * Safety rules:
+ *  - Only users whose metadata still says guest=true are ever touched.
+ *  - Guests who own rooms are banned (sign-in/refresh blocked) but NOT
+ *    deleted, so their rooms (and other members' access) are preserved;
+ *    RLS guest-validity gating blocks the guest themselves regardless.
+ *  - Guests owning no rooms are deleted; the profile/membership cascade
+ *    removes their rows. If deletion fails we fall back to a ban.
+ *  - Already-deleted users are simply marked done.
+ */
+async function revokeExpiredGuestIdentities(
+  admin: SupabaseClient,
+  summary: MaintenanceSummary,
+): Promise<void> {
+  const nowIso = new Date().toISOString();
+  const { data, error } = await admin
+    .from('guest_sessions')
+    .select('id, guest_id')
+    .is('identity_revoked_at', null)
+    .or(`revoked.eq.true,expires_at.lte.${nowIso}`)
+    .limit(500);
+  if (error) throw error;
+  for (const row of (data ?? []) as Array<{ id: string; guest_id: string }>) {
+    const markDone = async () => {
+      const { error: markError } = await admin
+        .from('guest_sessions')
+        .update({ identity_revoked_at: new Date().toISOString() })
+        .eq('id', row.id);
+      if (markError) throw markError;
+      summary.expiredGuestIdentities += 1;
+    };
+    try {
+      const { data: userData, error: userError } = await admin.auth.admin.getUserById(row.guest_id);
+      if (userError || !userData?.user) {
+        // 404 = identity already gone (e.g. explicit revoke deleted it): done.
+        if ((userError as { status?: number } | null)?.status === 404) {
+          await markDone();
+        } else {
+          console.error('[maintenance] guest identity lookup failed', { guestId: row.guest_id, error: userError?.message });
+          summary.guestIdentityFailures += 1;
+        }
+        continue;
+      }
+      const meta = userData.user.user_metadata as { guest?: unknown } | undefined;
+      if (meta?.guest !== true) {
+        // Never touch a registered user, even if a stale guest row points at them.
+        console.error('[maintenance] guest_sessions row points at non-guest user; skipping identity changes', { guestId: row.guest_id });
+        await markDone();
+        continue;
+      }
+      const { data: ownedRoom, error: ownedError } = await admin
+        .from('rooms')
+        .select('id')
+        .eq('owner_id', row.guest_id)
+        .limit(1)
+        .maybeSingle();
+      if (ownedError) throw ownedError;
+      if (ownedRoom) {
+        const { error: banError } = await admin.auth.admin.updateUserById(row.guest_id, {
+          ban_duration: '876000h',
+        });
+        if (banError) throw banError;
+      } else {
+        const { error: deleteError } = await admin.auth.admin.deleteUser(row.guest_id);
+        if (deleteError) {
+          // Fall back to a ban so the identity cannot sign in or refresh.
+          const { error: banError } = await admin.auth.admin.updateUserById(row.guest_id, {
+            ban_duration: '876000h',
+          });
+          if (banError) throw banError;
+        }
+      }
+      await markDone();
+    } catch (guestError) {
+      console.error('[maintenance] guest identity cleanup failed; will retry next pass', {
+        guestId: row.guest_id,
+        error: guestError instanceof Error ? guestError.message : String(guestError),
+      });
+      summary.guestIdentityFailures += 1;
+    }
+  }
 }
 
 /**
@@ -1373,12 +1464,67 @@ export interface MaintenanceSummary {
  *   5. process due deletion jobs (abort multipart + delete object)
  */
 export async function runMaintenance(admin: SupabaseClient): Promise<MaintenanceSummary> {
+  // Distributed lock (L6, migration #19): claim the single maintenance_locks
+  // row with a conditional UPDATE. A crashed holder's lock expires after
+  // 15 minutes so maintenance can never wedge permanently. If the lock row
+  // is unavailable (pre-migration database), log and proceed unguarded
+  // rather than failing the whole pass — the work itself is idempotent.
+  const holder = `worker:${Math.random().toString(36).slice(2)}:${Date.now()}`;
+  const lockedUntil = new Date(Date.now() + 15 * 60_000).toISOString();
+  let lockClaimed = false;
+  try {
+    const { data: claimed, error: lockError } = await admin
+      .from('maintenance_locks')
+      .update({ locked_until: lockedUntil, holder, updated_at: new Date().toISOString() })
+      .eq('id', 1)
+      .lte('locked_until', new Date().toISOString())
+      .select('id');
+    if (lockError) {
+      console.warn('[maintenance] lock claim unavailable; proceeding without distributed lock:', lockError.message);
+      lockClaimed = false;
+    } else if (!claimed || claimed.length === 0) {
+      return {
+        expiredFiles: 0,
+        abandonedUploads: 0,
+        requeuedJobs: 0,
+        reconciledFiles: 0,
+        expiredGuestSessions: 0,
+        expiredGuestIdentities: 0,
+        guestIdentityFailures: 0,
+        maintenanceLockSkipped: true,
+        jobs: { done: 0, pending: 0, failed: 0, skipped: 0 },
+        finishedAt: new Date().toISOString(),
+      };
+    } else {
+      lockClaimed = true;
+    }
+  } catch (lockException) {
+    console.warn('[maintenance] lock claim threw; proceeding without distributed lock:', lockException);
+  }
+  try {
+    return await runMaintenancePass(admin);
+  } finally {
+    if (lockClaimed) {
+      await admin
+        .from('maintenance_locks')
+        .update({ locked_until: new Date().toISOString(), holder: null, updated_at: new Date().toISOString() })
+        .eq('id', 1)
+        .eq('holder', holder)
+        .then(() => undefined, () => undefined);
+    }
+  }
+}
+
+async function runMaintenancePass(admin: SupabaseClient): Promise<MaintenanceSummary> {
   const summary: MaintenanceSummary = {
     expiredFiles: 0,
     abandonedUploads: 0,
     requeuedJobs: 0,
     reconciledFiles: 0,
     expiredGuestSessions: 0,
+    expiredGuestIdentities: 0,
+    guestIdentityFailures: 0,
+    maintenanceLockSkipped: false,
     jobs: { done: 0, pending: 0, failed: 0, skipped: 0 },
     finishedAt: '',
   };
@@ -1447,14 +1593,20 @@ export async function runMaintenance(admin: SupabaseClient): Promise<Maintenance
     summary.jobs[status] += 1;
   }
 
+  // H1: revoke expired/revoked guest Auth identities first (idempotent;
+  // failures are counted and retried next pass, never blocking other work).
+  await revokeExpiredGuestIdentities(admin, summary);
+
   // Purge expired/revoked guest session records older than 7 days (bounded
-  // batch). Active (unexpired, unrevoked) sessions are never touched: the
+  // batch), but only once identity cleanup has completed for that row.
+  // Active (unexpired, unrevoked) sessions are never touched: the
   // predicate requires expiry strictly older than the retention window.
   const guestCutoff = new Date(Date.now() - 7 * 24 * 3600_000).toISOString();
   const { data: staleGuests, error: guestSelectError } = await admin
     .from('guest_sessions')
     .select('id')
     .lt('expires_at', guestCutoff)
+    .not('identity_revoked_at', 'is', null)
     .limit(500);
   if (guestSelectError) throw guestSelectError;
   const staleGuestIds = ((staleGuests ?? []) as Array<{ id: string }>).map((r) => r.id);

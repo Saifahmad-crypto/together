@@ -14,6 +14,7 @@ import http from 'node:http';
 const PORT = Number(process.env.PROXY_PORT || 54321);
 const AUTH_PORT = Number(process.env.AUTH_EMULATOR_PORT || 54324);
 const REST_PORT = Number(process.env.POSTGREST_PORT || 54323);
+const STORAGE_PORT = Number(process.env.STORAGE_EMULATOR_PORT || 19002);
 const HOST = '127.0.0.1';
 
 function corsHeaders(req) {
@@ -56,7 +57,16 @@ const server = http.createServer((req, res) => {
   } else if (rawUrl.startsWith('/auth/v1')) {
     targetPort = AUTH_PORT;
     path = rawUrl;
-  } else if (rawUrl.startsWith('/storage/v1') || rawUrl.startsWith('/realtime/v1') || rawUrl.startsWith('/functions/v1')) {
+  } else if (rawUrl.startsWith('/storage/v1/upload/resumable')) {
+    // TUS routes expect the full /storage/v1 prefix (see storage-emulator.mjs).
+    targetPort = STORAGE_PORT;
+    path = rawUrl;
+  } else if (rawUrl.startsWith('/storage/v1')) {
+    // Supabase Storage API -> storage emulator (prefix stripped: the
+    // emulator's routes are /object/..., /sign/..., /upload/...).
+    targetPort = STORAGE_PORT;
+    path = rawUrl.slice('/storage/v1'.length) || '/';
+  } else if (rawUrl.startsWith('/realtime/v1') || rawUrl.startsWith('/functions/v1')) {
     return sendJson(req, res, 404, { statusCode: '404', error: 'Not found', message: 'Not available in the local test stack.' });
   } else {
     return sendJson(req, res, 404, { message: 'Not found' });

@@ -46,7 +46,7 @@ export function useRealtimeNotifications(
     if (!supabase) return;
 
     const channel = supabase
-      .channel(`notifications:${userId}`)
+      .channel(`notifications:${userId}`, { config: { private: true } })
       .on(
         'postgres_changes',
         {

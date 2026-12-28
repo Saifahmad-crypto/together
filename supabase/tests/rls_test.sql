@@ -761,5 +761,103 @@ begin
 end
 $$;
 
+-- ============================================================================
+-- J. Security hardening #19: guest validity gate (H1), presence policies (M1),
+--    guest quota in reserve_upload (M3), atomic download counter (L5)
+-- ============================================================================
+do $$
+declare
+  v_guest constant uuid := '44444444-4444-4444-8444-444444444444';
+  v_room constant uuid := 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  v_file_id uuid;
+  v_blocked boolean;
+begin
+  reset role;
+  insert into auth.users (id, email, raw_user_meta_data, email_confirmed_at) values
+    (v_guest, 'guest@test.dev', '{"guest": true, "display_name": "Guest"}', now());
+  insert into public.rooms (id, code, name, description, owner_id)
+  values (v_room, 'CCCC2345', 'Hardening Room', 'test', '11111111-1111-4111-8111-111111111111');
+  insert into public.room_members (room_id, user_id, role) values
+    (v_room, v_guest, 'member');
+  insert into public.guest_sessions (guest_id, display_name, expires_at)
+  values (v_guest::text, 'Guest', now() + interval '1 hour');
+  update public.profiles set guest_upload_quota_bytes = 1000 where id = v_guest;
+
+  -- Valid guest: membership visible, room readable via RLS.
+  perform pg_temp.act_as(v_guest);
+  set local role authenticated;
+  perform pg_temp.expect(public.is_room_member(v_room, v_guest), 'valid guest passes is_room_member');
+  perform pg_temp.expect((select count(*) from public.rooms where id = v_room) = 1, 'valid guest can read member room');
+  reset role;
+
+  -- Presence: members see typing/online rows for their room; outsiders see none.
+  insert into public.chat_typing (room_id, user_id) values (v_room, '11111111-1111-4111-8111-111111111111');
+  insert into public.online_status (user_id, in_room_id) values ('11111111-1111-4111-8111-111111111111', v_room);
+  perform pg_temp.act_as('33333333-3333-4333-8333-333333333333');
+  set local role authenticated;
+  perform pg_temp.expect((select count(*) from public.chat_typing where room_id = v_room) = 0, 'non-member cannot read chat_typing');
+  perform pg_temp.expect((select count(*) from public.online_status where user_id = '11111111-1111-4111-8111-111111111111') = 0, 'non-member cannot read online_status');
+  reset role;
+  perform pg_temp.act_as('11111111-1111-4111-8111-111111111111');
+  set local role authenticated;
+  perform pg_temp.expect((select count(*) from public.chat_typing where room_id = v_room) = 1, 'member can read chat_typing');
+  perform pg_temp.expect((select count(*) from public.online_status where user_id = '11111111-1111-4111-8111-111111111111') = 1, 'member can read online_status of co-room user');
+  reset role;
+
+  -- Guest quota (M3): 2000 bytes against a 1000-byte guest cap is rejected;
+  -- a small valid reservation succeeds and yields a file row.
+  v_blocked := false;
+  begin
+    perform public.reserve_upload(v_room, v_guest, 'big.bin', 'application/octet-stream', 'other',
+      2000, 'single', null, null, 100000000, 100000000, 100000000,
+      now() + interval '1 hour', now() + interval '7 days');
+  exception when others then
+    v_blocked := sqlerrm like 'QUOTA_EXCEEDED%';
+  end;
+  perform pg_temp.expect(v_blocked, 'guest upload over guest quota is rejected atomically');
+
+  select file_id into v_file_id from public.reserve_upload(v_room, v_guest, 'small.bin', 'application/octet-stream', 'other',
+    500, 'single', null, null, 100000000, 100000000, 100000000,
+    now() + interval '1 hour', now() + interval '7 days');
+  perform pg_temp.expect(v_file_id is not null, 'valid guest under quota can reserve upload');
+
+  -- L5: atomic counter increments exactly.
+  perform public.increment_file_download_count(v_file_id);
+  perform public.increment_file_download_count(v_file_id);
+  perform pg_temp.expect((select download_count from public.files where id = v_file_id) = 2, 'download_count increments atomically');
+
+  -- Expire the guest (drop the future-expiry CHECK inside this rolled-back
+  -- transaction, mirroring the E2E maintenance test): RLS membership, room
+  -- reads and new reservations must all fail closed.
+  alter table public.guest_sessions drop constraint guest_sessions_expire_future;
+  update public.guest_sessions set expires_at = now() - interval '1 minute', revoked = true, revoked_at = now()
+  where guest_id = v_guest::text;
+  perform pg_temp.expect(not public.is_room_member(v_room, v_guest), 'expired guest fails is_room_member');
+  perform pg_temp.act_as(v_guest);
+  set local role authenticated;
+  perform pg_temp.expect((select count(*) from public.rooms where id = v_room) = 0, 'expired guest cannot read rooms via RLS');
+  perform pg_temp.expect(not public.is_room_member(v_room), 'expired guest fails 1-arity is_room_member');
+  reset role;
+
+  v_blocked := false;
+  begin
+    perform public.reserve_upload(v_room, v_guest, 'late.bin', 'application/octet-stream', 'other',
+      10, 'single', null, null, 100000000, 100000000, 100000000,
+      now() + interval '1 hour', now() + interval '7 days');
+  exception when others then
+    v_blocked := sqlerrm = 'UPLOAD_FORBIDDEN';
+  end;
+  perform pg_temp.expect(v_blocked, 'expired guest cannot reserve uploads');
+
+  -- Registered users are unaffected by the guest gate.
+  perform pg_temp.expect(public.guest_access_valid_for('11111111-1111-4111-8111-111111111111'), 'registered user passes guest gate');
+  perform pg_temp.expect(not public.guest_access_valid_for(null), 'null user fails guest gate');
+
+  -- Maintenance lock table exists and is invisible to authenticated.
+  perform pg_temp.expect(to_regclass('public.maintenance_locks') is not null, 'maintenance_locks table exists');
+  perform pg_temp.expect(not has_table_privilege('authenticated', 'public.maintenance_locks', 'select'), 'authenticated cannot read maintenance_locks');
+end
+$$;
+
 select 'ALL RLS & INTEGRITY TESTS PASSED' as result;
 rollback;

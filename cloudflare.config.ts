@@ -89,7 +89,10 @@ export default defineConfig(({ mode }) => {
     compatibilityDate: '2026-12-27',
     compatibilityFlags: ['nodejs_compat'],
     workersDev: true,
-    previewUrls: true,
+    // L2: no public preview URLs — version previews would be internet-
+    // reachable copies of the Worker. Production workers.dev access and
+    // dashboard-managed secrets are unaffected.
+    previewUrls: false,
     // Custom entrypoint (src/worker.ts) wraps the Astro handler and adds the
     // scheduled maintenance trigger that replaces Vercel Cron.
     entrypoint: './src/worker.ts',

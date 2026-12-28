@@ -55,7 +55,9 @@ export async function resetStorageEmulator(): Promise<void> {
     const res = await fetch(`http://127.0.0.1:${Number(process.env.STORAGE_EMULATOR_PORT || 19002)}/object/remove`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ prefixes: [] }),
+      // Prefix form understood by the emulator: "<bucket>/rooms" clears all
+      // room objects (keys are rooms/<roomId>/<fileId>).
+      body: JSON.stringify({ prefixes: [`${process.env.R2_BUCKET || 'together-files'}/rooms`] }),
     });
     if (!res.ok) console.warn(`Storage emulator reset returned ${res.status}`);
   } catch {

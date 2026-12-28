@@ -36,32 +36,18 @@ const PNG_1X1 = Buffer.from(
   'base64',
 );
 
-// Supabase Storage emulator base origin (the proxy routes /storage/v1/* to the emulator
-// running on port 19002, accessible via the gateway at http://127.0.0.1:54321).
-const STORAGE_ORIGIN = new URL(
-  process.env.STORAGE_EMULATOR_URL || 'http://127.0.0.1:54321/storage/v1'
-).origin;
+// Supabase Storage emulator base origin. The app talks to storage through
+// the gateway proxy (/storage/v1/* -> emulator, see scripts/dev-stack/
+// proxy.mjs); these test-only diagnostics talk to the emulator directly on
+// its own port, which is how its /object/info and /__admin routes are shaped.
+const STORAGE_ORIGIN = `http://127.0.0.1:${Number(process.env.STORAGE_EMULATOR_PORT || 19002)}`;
 const BUCKET = process.env.R2_BUCKET || 'together-files';
 const MAINTENANCE_SECRET = process.env.MAINTENANCE_SECRET || 'together-local-maintenance-secret-change-me';
-
-let s3Client: S3Client | null = null;
-function storage(): S3Client {
-  s3Client ??= new S3Client({
-    region: process.env.R2_REGION || 'us-east-1',
-    endpoint: STORAGE_ORIGIN,
-    forcePathStyle: true,
-    credentials: {
-      accessKeyId: process.env.R2_ACCESS_KEY_ID || 'together-local-s3',
-      secretAccessKey: process.env.R2_SECRET_ACCESS_KEY || 'together-local-s3-secret',
-    },
-  });
-  return s3Client;
-}
 
 /** True when the object exists in the storage emulator (checked via its info endpoint). */
 async function objectExists(key: string): Promise<boolean> {
   try {
-    const res = await fetch(`${STORAGE_ORIGIN}/object/info/${key}`, {
+    const res = await fetch(`${STORAGE_ORIGIN}/object/info/${BUCKET}/${key}`, {
       method: 'GET',
     });
     return res.status === 200;

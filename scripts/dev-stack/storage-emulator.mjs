@@ -155,12 +155,13 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // ── PUT /upload/sign/:bucketName/* ──────────────────────────────────
-    // Upload object via signed URL. Query: token=...
-    // Body: file contents (multipart/form-data or raw)
-    if (req.method === 'PUT' && parts[0] === 'upload' && parts[1] === 'sign') {
-      const bucketName = parts[3] || DEFAULT_BUCKET;
-      const objectName = parts.slice(4).join('/') || '';
+    // ── PUT /object/upload/sign/:bucketName/* ───────────────────────────
+    // Upload object via signed URL (also accepts legacy /upload/sign/...).
+    // Query: token=...  Body: file contents (raw; supabase-js sends raw).
+    if (req.method === 'PUT' && ((parts[0] === 'upload' && parts[1] === 'sign') || (parts[0] === 'object' && parts[1] === 'upload' && parts[2] === 'sign'))) {
+      const bucketIdx = parts[0] === 'object' ? 3 : 2;
+      const bucketName = parts[bucketIdx] || DEFAULT_BUCKET;
+      const objectName = parts.slice(bucketIdx + 1).join('/') || '';
       const token = req.query?.token || '';
 
       if (!token) {
@@ -176,19 +177,20 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
-      // Read the uploaded file body
-      let body = '';
-      req.on('data', chunk => body += chunk);
+      // Read the uploaded file body as raw bytes (binary-safe).
+      const chunks = [];
+      req.on('data', chunk => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
       req.on('end', async () => {
         try {
+          const body = Buffer.concat(chunks);
           // Store the object data
           const objDir = ObjectDir(bucketName, objectName);
           fs.mkdirSync(objDir, { recursive: true });
-          fs.writeFileSync(path.join(objDir, 'data'), body, 'utf8');
+          fs.writeFileSync(path.join(objDir, 'data'), body);
           // Update metadata with size and content type
           writeMeta(bucketName, objectName, {
             ...meta,
-            size: Buffer.from(body).length,
+            size: body.length,
             contentType: meta.contentType || 'application/octet-stream',
             uploadedAt: new Date().toISOString(),
           });
@@ -199,6 +201,31 @@ const server = http.createServer(async (req, res) => {
         } catch (e) {
           sendJson(res, 500, { error: e instanceof Error ? e.message : String(e) });
         }
+      });
+      return;
+    }
+
+    // ── POST /object/sign/:bucketName/* ─────────────────────────────────
+    // Create a signed download URL (supabase-js createSignedUrl). Body:
+    // { expiresIn }. Returns { signedURL } pointing at /object/authenticated.
+    if (req.method === 'POST' && parts[0] === 'object' && parts[1] === 'sign') {
+      const bucketName = parts[2] || DEFAULT_BUCKET;
+      const objectName = parts.slice(3).join('/') || '';
+      let body = '';
+      req.on('data', chunk => body += chunk);
+      req.on('end', async () => {
+        let parsed;
+        try { parsed = body ? JSON.parse(body) : {}; } catch { parsed = {}; }
+        const meta = readMeta(bucketName, objectName);
+        if (!meta) {
+          sendJson(res, 404, { error: 'Object not found' });
+          return;
+        }
+        const token = crypto.randomBytes(32).toString('base64url');
+        const expiresIn = Number(parsed.expiresIn) || 300;
+        sendJson(res, 200, {
+          signedURL: `${HOST}:${PORT}/object/authenticated/${bucketName}/${sanitizeForPath(objectName)}?token=${token}&expiresIn=${expiresIn}`,
+        });
       });
       return;
     }
@@ -251,8 +278,11 @@ const server = http.createServer(async (req, res) => {
         try { paths = JSON.parse(body).prefixes || []; } catch { paths = []; }
 
         for (const p of paths) {
-          const bucketName = p.split('/')[0] || DEFAULT_BUCKET;
-          const objectKey = p.split('/').slice(1).join('/') || '';
+          // supabase-js remove() sends bucket-relative object names; the
+          // test reset helper sends "<bucket>/<prefix>". Support both:
+          // strip a leading "<DEFAULT_BUCKET>/" segment when present.
+          const bucketName = DEFAULT_BUCKET;
+          const objectKey = p.startsWith(`${DEFAULT_BUCKET}/`) ? p.slice(DEFAULT_BUCKET.length + 1) : p;
           deleteMeta(bucketName, objectKey);
           const objDir = ObjectDir(bucketName, objectKey);
           try {
@@ -298,6 +328,44 @@ const server = http.createServer(async (req, res) => {
         'content-length': data.length,
       });
       res.end(data);
+      return;
+    }
+
+    // ── GET /object/:bucketName/* (plain download, supabase-js download()) ──
+    if (req.method === 'GET' && parts[0] === 'object' && parts[1] && !['info', 'remove', 'authenticated', 'sign', 'upload'].includes(parts[1])) {
+      const bucketName = parts[1];
+      const objectName = parts.slice(2).join('/') || '';
+      const meta = readMeta(bucketName, objectName);
+      const dataFile = path.join(ObjectDir(bucketName, objectName), 'data');
+      if (!meta || !fs.existsSync(dataFile)) {
+        sendJson(res, 404, { error: 'Object not found' });
+        return;
+      }
+      const data = fs.readFileSync(dataFile);
+      res.writeHead(200, { 'content-type': meta.contentType || 'application/octet-stream', 'content-length': data.length });
+      res.end(data);
+      return;
+    }
+
+    // ── GET /__admin/uploads (test diagnostic: in-progress TUS uploads) ──
+    if (req.method === 'GET' && path === '/__admin/uploads') {
+      const uploads = [];
+      const scan = (dir) => {
+        let entries = [];
+        try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+        for (const e of entries) {
+          const full = path.join(dir, e.name);
+          if (e.isDirectory()) scan(full);
+          else if (e.name === '.meta') {
+            try {
+              const meta = JSON.parse(fs.readFileSync(full, 'utf8'));
+              if (meta && meta.uploadId) uploads.push({ uploadId: meta.uploadId, key: meta.objectName || '' });
+            } catch {}
+          }
+        }
+      };
+      scan(STORAGE_DATA_DIR);
+      sendJson(res, 200, { uploads });
       return;
     }
 

@@ -4,8 +4,8 @@ name: E2E (local stack)
 # dev stack (scripts/dev-stack) on a Windows runner. The stack binaries are
 # Windows executables and the local machine blocks postgrest.exe via Smart
 # App Control; GitHub's windows-latest runner has no such policy.
-# files.spec.ts is intentionally excluded until the storage-adapter /
-# emulator upload mismatch is fixed (pre-existing failures).
+# files.spec.ts runs against the local storage emulator via the gateway
+# proxy (scripts/dev-stack/proxy.mjs routes /storage/v1/* to it).
 
 on:
   workflow_dispatch:
@@ -97,11 +97,11 @@ jobs:
             }
           }
 
-      - name: Start local stack (applies migrations #1-18 locally)
+      - name: Start local stack (applies migrations #1-19 locally)
         run: npm run pretest:e2e
 
-      - name: Run E2E suite (excluding known-failing files.spec.ts)
-        run: npx playwright test tests/e2e/auth.spec.ts tests/e2e/responsive.spec.ts tests/e2e/rooms.spec.ts tests/e2e/settings-security.spec.ts
+      - name: Run E2E suite (including files.spec.ts)
+        run: npx playwright test tests/e2e/auth.spec.ts tests/e2e/responsive.spec.ts tests/e2e/rooms.spec.ts tests/e2e/settings-security.spec.ts tests/e2e/files.spec.ts
 
       - name: Collect artifacts into workspace
         if: failure()
