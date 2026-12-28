@@ -104,6 +104,7 @@ jobs:
         run: npx playwright test
 
       - name: Diagnose temp directories
+        if: always()
         shell: pwsh
         run: |
           Write-Host "PowerShell TEMP: $env:TEMP"
