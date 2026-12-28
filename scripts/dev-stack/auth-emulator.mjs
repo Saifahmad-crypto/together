@@ -613,17 +613,15 @@ async function handleAdmin(req, res, url, pathname) {
     const updates = [];
     const values = [];
     if (typeof body.ban_duration === 'string') {
-      values.push(body.ban_duration);
       if (body.ban_duration === 'none') {
         updates.push('banned_until = null');
-        values.pop();
       } else {
         const hours = /^(\d+)h$/.exec(body.ban_duration);
-        if (hours) {
-          updates.push(`banned_until = now() + ($${values.length} || ' hours')::interval`);
-        } else {
-          updates.push(`banned_until = now() + $${values.length}::interval`);
-        }
+        // GoTrue durations like "876000h" mean hours — push bare digits.
+        values.push(hours ? hours[1] : body.ban_duration);
+        updates.push(hours
+          ? `banned_until = now() + ($${values.length} || ' hours')::interval`
+          : `banned_until = now() + $${values.length}::interval`);
       }
     }
     if (body.user_metadata && typeof body.user_metadata === 'object') {

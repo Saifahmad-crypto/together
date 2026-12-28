@@ -151,9 +151,12 @@ const server = http.createServer(async (req, res) => {
         // The signed URL pattern that the browser will PUT to:
         // ${PUBLIC_SUPABASE_URL}/storage/v1/object/upload/sign/<bucket>/<path>?token=<TOKEN>
         // We'll construct a relative URL that the app can combine with its PUBLIC_SUPABASE_URL.
-        // Relative like the real Storage API: supabase-js builds the final
-        // absolute signedUrl as `new URL(storageBase + this.url)`.
-        const signedUrl = `/storage/v1/object/upload/sign/${bucketName}/${sanitizeForPath(objectName)}?token=${token}`;
+        // Relative to the storage base like the real Storage API:
+        // supabase-js builds the final absolute signedUrl as
+        // `new URL(storageBase + this.url)` where storageBase already ends
+        // with /storage/v1 — returning a /storage/v1-prefixed path yields a
+        // doubled prefix and a 404.
+        const signedUrl = `/object/upload/sign/${bucketName}/${sanitizeForPath(objectName)}?token=${token}`;
 
         // Also store the mapping so we can verify later
         writeMeta(bucketName, objectName, {
@@ -240,7 +243,7 @@ const server = http.createServer(async (req, res) => {
         const token = crypto.randomBytes(32).toString('base64url');
         const expiresIn = Number(parsed.expiresIn) || 300;
         sendJson(res, 200, {
-          signedURL: `http://${HOST}:${PORT}/object/authenticated/${bucketName}/${sanitizeForPath(objectName)}?token=${token}&expiresIn=${expiresIn}`,
+          signedURL: `/object/authenticated/${bucketName}/${sanitizeForPath(objectName)}?token=${token}&expiresIn=${expiresIn}`,
         });
       });
       return;
@@ -255,7 +258,7 @@ const server = http.createServer(async (req, res) => {
       const expiresIn = Number(req.query?.expiresIn) || 300;
 
       const token = crypto.randomBytes(32).toString('base64url');
-      const signedURL = `http://${HOST}:${PORT}/object/authenticated/${bucketName}/${sanitizeForPath(objectName)}?token=${token}&expiresIn=${expiresIn}`;
+      const signedURL = `/object/authenticated/${bucketName}/${sanitizeForPath(objectName)}?token=${token}&expiresIn=${expiresIn}`;
 
       sendJson(res, 200, {
         signedURL,
