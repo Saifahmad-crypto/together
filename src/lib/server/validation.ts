@@ -137,7 +137,7 @@ export const uploadInitSchema = z
 export const uploadPartReportSchema = z
   .object({
     partNumber: z.number().int().min(1).max(10000),
-    etag: z.string().trim().min(1).max(200),
+    etag: z.string().trim().max(200).optional(),
   })
   .strict();
 

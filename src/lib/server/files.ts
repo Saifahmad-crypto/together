@@ -9,18 +9,17 @@ import { ApiError } from './http';
 import { enforceRateLimits, RATE_LIMITS } from './rate-limit';
 import { getActorName } from './profiles';
 import {
-  abortMultipartUpload,
-  completeMultipartUpload,
-  createMultipartUpload,
+  abortTusUpload,
+  createTusUpload,
   deleteObject,
   getFileConfig,
   getObjectStream,
+  getTusOffset,
+  getTusUploadUrl,
   headObject,
   isStorageConfigured,
-  listUploadedParts,
   normalizeEtag,
   signDownloadUrl,
-  signPartUploadUrls,
   signSingleUploadUrl,
 } from './storage';
 import {
@@ -558,9 +557,13 @@ export async function initUpload(
   let r2UploadId: string | null = null;
   try {
     let partUrls: PresignedPartUrl[] = [];
+    let tusToken = '';
     let uploadUrl: string | null = null;
     if (mode === 'multipart') {
-      r2UploadId = await createMultipartUpload(reservation.storage_key, mimeType);
+      // Supabase TUS: create the resumable session server-side; the browser
+      // PATCHes chunks straight to the returned upload URL with x-signature.
+      const tus = await createTusUpload(reservation.storage_key, mimeType, input.sizeBytes);
+      r2UploadId = tus.uploadId;
       const { error: updateError } = await admin
         .from('files')
         .update({ multipart_upload_id: r2UploadId })
@@ -572,8 +575,8 @@ export async function initUpload(
         .update({ r2_upload_id: r2UploadId })
         .eq('id', reservation.upload_id);
       if (sessionError) throw sessionError;
-      const partNumbers = Array.from({ length: partCount ?? 0 }, (_, index) => index + 1);
-      partUrls = await signPartUploadUrls(reservation.storage_key, r2UploadId, partNumbers, config.uploadUrlTtlSeconds);
+      uploadUrl = tus.uploadUrl;
+      tusToken = tus.token;
     } else {
       uploadUrl = (await signSingleUploadUrl(reservation.storage_key, mimeType, config.uploadUrlTtlSeconds)).uploadUrl;
     }
@@ -588,7 +591,10 @@ export async function initUpload(
       sizeBytes: input.sizeBytes,
       mode,
       uploadUrl,
-      uploadHeaders: mode === 'single' ? { 'content-type': mimeType } : {},
+      uploadHeaders:
+        mode === 'single'
+          ? { 'content-type': mimeType }
+          : { 'x-signature': tusToken, 'tus-resumable': '1.0.0.0' },
       partSizeBytes: partSize,
       partCount,
       partUrls,
@@ -599,7 +605,7 @@ export async function initUpload(
     // Never leave a quota reservation or R2 multipart upload behind when the
     // storage provider fails while we are preparing the session.
     if (r2UploadId) {
-      await abortMultipartUpload(reservation.storage_key, r2UploadId).catch(() => undefined);
+      await abortTusUpload(reservation.storage_key, r2UploadId).catch(() => undefined);
     }
     await admin.from('upload_sessions').delete().eq('id', reservation.upload_id).eq('status', 'active');
     await admin.from('files').delete().eq('id', reservation.file_id).eq('status', 'uploading');
@@ -634,16 +640,16 @@ async function buildSessionState(
   options: { withUrls: boolean },
 ): Promise<UploadSessionState> {
   const config = getFileConfig();
-  const partNumbers = session.part_count
-    ? Array.from({ length: session.part_count }, (_, index) => index + 1)
-    : [];
   let uploadUrl: string | null = null;
-  let partUrls: PresignedPartUrl[] = [];
+  let tusToken = '';
+  const partUrls: PresignedPartUrl[] = [];
   if (options.withUrls && session.status === 'active' && !isExpired(session.expires_at)) {
     if (session.upload_mode === 'single') {
       uploadUrl = (await signSingleUploadUrl(file.storage_key, file.mime_type, config.uploadUrlTtlSeconds)).uploadUrl;
     } else if (session.r2_upload_id) {
-      partUrls = await signPartUploadUrls(file.storage_key, session.r2_upload_id, partNumbers, config.uploadUrlTtlSeconds);
+      // TUS resume: fresh signed-upload token (per-object) + stored upload URL.
+      tusToken = (await signSingleUploadUrl(file.storage_key, file.mime_type, config.uploadUrlTtlSeconds)).token;
+      uploadUrl = getTusUploadUrl(session.r2_upload_id);
     }
   }
   return {
@@ -661,7 +667,10 @@ async function buildSessionState(
     partCount: session.part_count,
     uploadedParts: parseParts(session.parts),
     uploadUrl,
-    uploadHeaders: session.upload_mode === 'single' ? { 'content-type': file.mime_type } : {},
+    uploadHeaders:
+      session.upload_mode === 'single'
+        ? { 'content-type': file.mime_type }
+        : { 'x-signature': tusToken, 'tus-resumable': '1.0.0.0' },
     partUrls,
     expiresAt: session.expires_at,
     fileExpiresAt: file.expires_at,
@@ -705,23 +714,23 @@ export async function signUploadParts(
     throw new ApiError(400, 'VALIDATION_ERROR', 'That part number is out of range for this upload.');
   }
   assertStorageReady();
-  return signPartUploadUrls(
-    file.storage_key,
-    session.r2_upload_id,
-    unique,
-    getFileConfig().uploadUrlTtlSeconds,
-  );
+  // TUS has a single upload URL per session; every part PATCHes to it at its
+  // offset. Returned per-part for API compatibility with existing clients.
+  const url = getTusUploadUrl(session.r2_upload_id);
+  return unique.map((partNumber) => ({ partNumber, url }));
 }
 
 /**
  * Records a completed part only after confirming with the storage provider
- * that the part exists with the reported ETag and a valid size.
+ * (TUS HEAD offset) that the bytes up to this part's end have arrived.
+ * TUS exposes no per-part ETags, so verification is offset/length based;
+ * any client-reported etag is informational only.
  */
 export async function reportUploadPart(
   admin: SupabaseClient,
   user: User,
   sessionId: string,
-  input: { partNumber: number; etag: string },
+  input: { partNumber: number; etag?: string },
 ): Promise<{ part: UploadPartInfo; uploadedParts: UploadPartInfo[]; uploadedBytes: number }> {
   await enforceRateLimits(admin, [{ key: `file_poll:u:${user.id}`, rule: RATE_LIMITS.fileUploadPollPerUser }]);
   const { session, file } = await loadOwnedSession(admin, user, sessionId);
@@ -736,18 +745,20 @@ export async function reportUploadPart(
   }
   assertStorageReady();
 
-  const remoteParts = await listUploadedParts(file.storage_key, session.r2_upload_id);
-  const remote = remoteParts.find((part) => part.partNumber === input.partNumber);
-  const reportedEtag = normalizeEtag(input.etag);
-  if (!remote || remote.etag !== reportedEtag) {
+  const declared = num(session.declared_size_bytes);
+  const partSize = session.part_size_bytes;
+  const chunkStart = (input.partNumber - 1) * partSize;
+  const chunkSize = Math.min(partSize, declared - chunkStart);
+  const expectedOffset = chunkStart + chunkSize;
+  const offset = await getTusOffset(session.r2_upload_id);
+  if (offset === null || chunkSize <= 0 || offset < expectedOffset) {
     throw new ApiError(400, 'UPLOAD_VERIFICATION_FAILED', 'We couldn’t verify that upload part. Please try sending it again.');
   }
-  const isLast = input.partNumber === session.part_count;
-  const partSize = session.part_size_bytes;
-  const sizeOk = isLast ? remote.sizeBytes > 0 && remote.sizeBytes <= partSize : remote.sizeBytes === partSize;
-  if (!sizeOk) {
-    throw new ApiError(400, 'UPLOAD_VERIFICATION_FAILED', 'That upload part has an unexpected size. Please try sending it again.');
-  }
+  const remote: UploadPartInfo = {
+    partNumber: input.partNumber,
+    etag: normalizeEtag(input.etag) || `tus-offset-${offset}`,
+    sizeBytes: chunkSize,
+  };
 
   const parts = parseParts(session.parts).filter((part) => part.partNumber !== remote.partNumber);
   parts.push(remote);
@@ -813,50 +824,40 @@ export async function completeUpload(admin: SupabaseClient, user: User, sessionI
     actualSize = head.sizeBytes;
     etag = head.etag;
   } else {
+    // TUS finalization: Supabase publishes the object atomically when the
+    // final chunk lands. Verify (a) the TUS offset reached the declared
+    // length — or the session already published and HEAD is gone — and
+    // (b) the published object matches expected size and MIME type.
     const partSize = session.part_size_bytes ?? 0;
     const partCount = session.part_count ?? 0;
     if (!session.r2_upload_id || !partSize || !partCount) {
       throw new ApiError(400, 'UPLOAD_VERIFICATION_FAILED', 'This multipart upload is missing its upload id. Start again.');
     }
-    const remoteParts = await listUploadedParts(file.storage_key, session.r2_upload_id);
-    const missing: number[] = [];
-    const usable: UploadPartInfo[] = [];
-    for (let partNumber = 1; partNumber <= partCount; partNumber += 1) {
-      const part = remoteParts.find((item) => item.partNumber === partNumber);
-      const isLast = partNumber === partCount;
-      const sizeOk = part ? (isLast ? part.sizeBytes > 0 && part.sizeBytes <= partSize : part.sizeBytes === partSize) : false;
-      if (!part || !sizeOk) missing.push(partNumber);
-      else usable.push(part);
-    }
-    if (missing.length > 0) {
+    const offset = await getTusOffset(session.r2_upload_id);
+    if (offset !== null && offset < declared) {
+      const firstMissing = Math.floor(offset / partSize) + 1;
+      const missing = Array.from({ length: partCount - firstMissing + 1 }, (_, i) => firstMissing + i);
       throw new ApiError(409, 'UPLOAD_INCOMPLETE', 'Some parts of this file haven’t arrived yet. Resume the upload to finish it.', {
         details: { missingParts: missing },
       });
     }
-    const total = usable.reduce((sum, part) => sum + part.sizeBytes, 0);
-    if (total > declared) {
-      await discardUploadingFile(admin, session.id, file);
-      throw new ApiError(400, 'UPLOAD_VERIFICATION_FAILED', 'The uploaded file was larger than authorized. Please upload it again.');
-    }
-    const completedEtag = await completeMultipartUpload(
-      file.storage_key,
-      session.r2_upload_id,
-      usable.map((part) => ({ partNumber: part.partNumber, etag: part.etag })),
-    );
     const head = await headObject(file.storage_key);
     if (!head) {
-      throw new ApiError(502, 'STORAGE_ERROR', 'The uploaded file couldn’t be verified after assembly. Please try again.');
+      const missing = Array.from({ length: partCount }, (_, i) => i + 1);
+      throw new ApiError(409, 'UPLOAD_INCOMPLETE', 'Some parts of this file haven’t arrived yet. Resume the upload to finish it.', {
+        details: { missingParts: missing },
+      });
     }
     if (normalizeMime(head.mimeType) !== normalizeMime(file.mime_type)) {
       await discardUploadingFile(admin, session.id, file);
       throw new ApiError(400, 'UPLOAD_VERIFICATION_FAILED', 'The uploaded file type didn’t match what was authorized. Please upload it again.');
     }
-    if (head.sizeBytes !== total || head.sizeBytes > declared) {
+    if (head.sizeBytes !== declared) {
       await discardUploadingFile(admin, session.id, file);
       throw new ApiError(400, 'UPLOAD_VERIFICATION_FAILED', 'The assembled file size didn’t match the uploaded parts. Please upload it again.');
     }
     actualSize = head.sizeBytes;
-    etag = completedEtag || head.etag;
+    etag = head.etag;
   }
 
   const { data, error } = await admin.rpc('complete_upload_record', {
@@ -1211,7 +1212,7 @@ export async function processDeletionJob(admin: SupabaseClient, jobId: number | 
 
   try {
     if (job.r2_upload_id) {
-      await abortMultipartUpload(job.storage_key, job.r2_upload_id);
+      await abortTusUpload(job.storage_key, job.r2_upload_id);
     }
     await deleteObject(job.storage_key);
     const now = new Date().toISOString();

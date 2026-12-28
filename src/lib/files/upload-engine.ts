@@ -535,6 +535,67 @@ export class UploadTask {
     }
   }
 
+  /** TUS PATCH one chunk; resolves the server-reported Upload-Offset. */
+  private xhrPatch(
+    url: string,
+    body: Blob,
+    headers: Record<string, string>,
+    onProgress: (loaded: number) => void,
+    register: (xhr: XMLHttpRequest | null) => void,
+  ): Promise<number | null> {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      register(xhr);
+      xhr.open('PATCH', url, true);
+      for (const [name, value] of Object.entries(headers)) {
+        try {
+          xhr.setRequestHeader(name, value);
+        } catch {
+          /* header not allowed — signed URL decides */
+        }
+      }
+      xhr.upload.onprogress = (event) => {
+        onProgress(event.loaded);
+      };
+      xhr.onload = () => {
+        register(null);
+        if (xhr.status >= 200 && xhr.status < 300) {
+          const raw = xhr.getResponseHeader('Upload-Offset');
+          const n = raw === null ? NaN : Number(raw);
+          resolve(Number.isFinite(n) ? n : null);
+        } else {
+          reject(new XhrFailure(`Storage responded with ${xhr.status}`, xhr.status, false));
+        }
+      };
+      xhr.onerror = () => {
+        register(null);
+        reject(new XhrFailure('Network connection lost', 0, false));
+      };
+      xhr.ontimeout = () => {
+        register(null);
+        reject(new XhrFailure('The upload timed out', 0, false));
+      };
+      xhr.onabort = () => {
+        register(null);
+        reject(new XhrFailure('The upload was aborted', 0, true));
+      };
+      xhr.send(body);
+    });
+  }
+
+  /** TUS HEAD: server-side byte offset for this upload session. */
+  private async tusHeadOffset(session: SessionData): Promise<number> {
+    if (!session.uploadUrl) throw new UploadFailure('Storage didn’t give us an upload link. Please retry.', 'STORAGE_ERROR');
+    const res = await fetch(session.uploadUrl, {
+      method: 'HEAD',
+      headers: { ...(session.uploadHeaders ?? {}), 'tus-resumable': '1.0.0.0' },
+    });
+    if (!res.ok) throw new UploadFailure('Storage couldn’t report upload progress. Please retry.', 'STORAGE_ERROR');
+    const raw = res.headers.get('upload-offset');
+    const n = raw === null ? NaN : Number(raw);
+    return Number.isFinite(n) ? n : 0;
+  }
+
   private async transferMultipart(runId: number, session: SessionData): Promise<void> {
     const partCount = session.partCount ?? 0;
     const partSize = session.partSizeBytes ?? 0;
@@ -543,42 +604,45 @@ export class UploadTask {
     }
     const total = session.sizeBytes;
 
-    for (let partNumber = 1; partNumber <= partCount; partNumber += 1) {
-      if (session.uploadedParts.has(partNumber)) continue;
-      this.checkAlive(runId);
+    // Sync with the server-reported offset first (resume after interruption
+    // or page reload never trusts local progress).
+    let offset = await this.tusHeadOffset(session).catch(() => {
+      throw new UploadFailure('Connection lost while checking upload progress. Resume when you’re back online.', 'INTERRUPTED');
+    });
+    this.checkAlive(runId);
+    if (offset > total) offset = total;
 
-      const start = (partNumber - 1) * partSize;
-      const end = Math.min(total, start + partSize);
-      if (end <= start) {
-        throw new UploadFailure('This file doesn’t match the size it was authorized for. Cancel it and try again.', 'UPLOAD_VERIFICATION_FAILED', true);
-      }
-      const blob = this.file.slice(start, end);
-      const confirmedBefore = this.confirmedBytes();
-
+    while (offset < total) {
+      if (this.stale(runId)) throw new StaleRun();
+      const partNumber = Math.floor(offset / partSize) + 1;
+      const chunkEnd = Math.min(total, partNumber * partSize);
+      const blob = this.file.slice(offset, chunkEnd);
+      const confirmedBefore = offset;
       let attempt = 0;
-      let refreshedForPart = false;
+      let refreshedForChunk = false;
+
       while (true) {
         this.checkAlive(runId);
-        const url = session.partUrls.get(partNumber);
-        if (!url) {
-          if (refreshedForPart) throw new UploadFailure('Storage didn’t give us a link for this part. Please retry.', 'STORAGE_ERROR');
-          refreshedForPart = true;
-          await this.refreshSession(runId);
-          const fresh = this.session;
-          if (!fresh) throw new UploadFailure('This upload session is missing. Retry to start again.', 'UPLOAD_NOT_FOUND', true);
-          if (fresh.uploadedParts.has(partNumber)) break; // already there
-          continue;
+        const live = this.session ?? session;
+        if (!live.uploadUrl) {
+          throw new UploadFailure('Storage didn’t give us an upload link for this part. Please retry.', 'STORAGE_ERROR');
         }
+        const sep = live.uploadUrl.includes('?') ? '&' : '?';
+        const url = `${live.uploadUrl}${sep}partNumber=${partNumber}`;
         this.emit({
           phase: attempt === 0 ? 'uploading' : 'retrying',
           loadedBytes: confirmedBefore,
           message: attempt === 0 ? null : `Connection hiccup on part ${partNumber} of ${partCount} — retrying…`,
         });
         try {
-          const etag = await xhrPut(
+          const reported = await this.xhrPatch(
             url,
             blob,
-            {},
+            {
+              ...(live.uploadHeaders ?? {}),
+              'upload-offset': String(offset),
+              'tus-resumable': '1.0.0.0',
+            },
             (loaded) => {
               if (!this.stale(runId)) {
                 this.emit({ loadedBytes: Math.min(total, confirmedBefore + Math.min(loaded, blob.size)) });
@@ -589,47 +653,49 @@ export class UploadTask {
             },
           );
           this.checkAlive(runId);
-          if (!etag) {
-            throw new UploadFailure('Storage didn’t return the part checksum. Check the bucket’s CORS settings (expose ETag) and retry.', 'UPLOAD_VERIFICATION_FAILED');
+          const newOffset = reported !== null ? reported : offset + blob.size;
+          if (newOffset < offset || newOffset > chunkEnd) {
+            // Server disagrees about progress — resync via HEAD and retry.
+            offset = await this.tusHeadOffset(live).catch(() => offset);
+            break;
           }
-          // Report the verified part so the server records progress.
-          let reported: { uploadedParts: UploadPartInfo[]; uploadedBytes: number };
-          try {
-            reported = await apiFetch<{ uploadedParts: UploadPartInfo[]; uploadedBytes: number }>(
-              `/api/upload-sessions/${session.sessionId}/part-complete`,
-              { method: 'POST', body: { partNumber, etag } },
-            );
-          } catch (error) {
-            if (error instanceof ApiRequestError) {
-              if (error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429) {
+          offset = newOffset;
+          if (offset >= chunkEnd) {
+            // Crossed a part boundary: confirm with the server (offset-based).
+            try {
+              const report = await apiFetch<{ uploadedParts: UploadPartInfo[] }>(
+                `/api/upload-sessions/${live.sessionId}/part-complete`,
+                { method: 'POST', body: { partNumber } },
+              );
+              session.uploadedParts = new Map((report.uploadedParts ?? []).map((part) => [part.partNumber, part]));
+            } catch (error) {
+              if (error instanceof ApiRequestError) {
                 const dead = error.code === 'UPLOAD_SESSION_EXPIRED' || error.code === 'UPLOAD_NOT_FOUND';
                 throw new UploadFailure(error.message, error.code, dead);
               }
               throw new UploadFailure('We couldn’t confirm that part with the server. Retrying…', 'NETWORK_ERROR');
             }
-            throw new UploadFailure('We couldn’t confirm that part with the server. Retrying…', 'NETWORK_ERROR');
+            this.emit({ uploadedParts: session.uploadedParts.size, loadedBytes: offset });
           }
-          this.checkAlive(runId);
-          session.uploadedParts = new Map((reported.uploadedParts ?? []).map((part) => [part.partNumber, part]));
-          session.uploadedParts.set(partNumber, { partNumber, etag, sizeBytes: blob.size });
-          this.emit({
-            uploadedParts: session.uploadedParts.size,
-            loadedBytes: this.confirmedBytes(),
-          });
           break;
         } catch (error) {
           if (this.stale(runId)) throw new StaleRun();
           if (error instanceof UploadFailure) {
-            if (error.sessionDead || error.code === 'UPLOAD_VERIFICATION_FAILED') throw error;
+            if (error.sessionDead) throw error;
             // transient confirmation failure → retry below
           } else if (error instanceof XhrFailure) {
             if (error.aborted) throw new StaleRun();
-            if (error.status === 403 && !refreshedForPart) {
-              refreshedForPart = true;
+            if (error.status === 401 && !refreshedForChunk) {
+              // Signed token expired while paused: refresh once, resync offset.
+              refreshedForChunk = true;
               await this.refreshSession(runId);
-              if (this.session?.partUrls.has(partNumber)) continue;
+              const fresh = this.session;
+              if (fresh) {
+                offset = await this.tusHeadOffset(fresh).catch(() => offset);
+                break;
+              }
             }
-            if (error.status >= 400 && error.status < 500 && error.status !== 403 && error.status !== 408 && error.status !== 429) {
+            if (error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429) {
               throw new UploadFailure(`Storage rejected part ${partNumber} of ${partCount}. Check the file and try again.`, 'STORAGE_ERROR');
             }
           }
@@ -641,10 +707,15 @@ export class UploadTask {
             );
           }
           await sleep(400 * attempt);
+          // Re-read the server offset before retrying so we never resend
+          // bytes the server already has.
+          const live2 = this.session ?? session;
+          offset = await this.tusHeadOffset(live2).catch(() => offset);
+          if (offset >= chunkEnd) break;
         }
       }
-
     }
+    this.emit({ loadedBytes: total, uploadedParts: session.uploadedParts.size });
   }
 
   // -------------------------------------------------------------------------

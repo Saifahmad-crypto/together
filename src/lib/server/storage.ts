@@ -27,6 +27,8 @@ import {
   FILES_UPLOAD_URL_TTL_SECONDS,
   R2_BUCKET,
 } from 'astro:env/server';
+import { PUBLIC_SUPABASE_URL } from 'astro:env/client';
+import { SUPABASE_SERVICE_ROLE_KEY } from 'astro:env/server';
 import { createAdminClient } from './supabase';
 
 const MB = 1024 * 1024;
@@ -117,39 +119,103 @@ async function signSingleUploadUrl(
   };
 }
 
-/** Create a multipart upload (kept for API compatibility; TUS used instead). */
-async function createMultipartUpload(
+/** Base URL of the Supabase Storage API (project URL + /storage/v1). */
+function getStorageBase(): string {
+  const base = String(PUBLIC_SUPABASE_URL || '').trim().replace(/\/+$/, '');
+  return `${base}/storage/v1`;
+}
+
+function tusHeaders(token?: string): Record<string, string> {
+  const key = String(SUPABASE_SERVICE_ROLE_KEY || '');
+  return {
+    apikey: key,
+    authorization: `Bearer ${key}`,
+    'tus-resumable': '1.0.0.0',
+    ...(token ? { 'x-signature': token } : {}),
+  };
+}
+
+function encodeTusMetadata(metadata: Record<string, string>): string {
+  return Object.entries(metadata)
+    .map(([key, value]) => `${key} ${Buffer.from(value, 'utf8').toString('base64')}`)
+    .join(',');
+}
+
+/**
+ * Create a TUS resumable upload session for one object (Supabase protocol):
+ * mint a signed-upload token, then POST to /upload/resumable/sign with the
+ * token in x-signature. Returns the upload URL (Location) to PATCH chunks to;
+ * the last path segment is the upload id stored on the session.
+ */
+async function createTusUpload(
   storageKey: string,
   mimeType: string,
-): Promise<string> {
-  return '';
-}
-
-/** Sign part upload URLs (kept for API compatibility; TUS used instead). */
-async function signPartUploadUrls(
-  storageKey: string,
-  uploadId: string,
-  partNumbers: number[],
-  expiresIn: number,
-): Promise<Array<{ partNumber: number; url: string }>> {
-  return [];
-}
-
-/** Complete a multipart upload (kept for API compatibility; TUS used instead). */
-async function completeMultipartUpload(
-  storageKey: string,
-  uploadId: string,
-  parts: Array<{ partNumber: number; etag: string }>,
-): Promise<string> {
-  let etag = '0';
-  for (const part of parts) {
-    etag = `${etag}-${part.partNumber}-${part.etag}`;
+  sizeBytes: number,
+): Promise<{ uploadId: string; uploadUrl: string; token: string }> {
+  const { token } = await signSingleUploadUrl(storageKey, mimeType, 0);
+  const url = `${getStorageBase()}/upload/resumable/sign`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      ...tusHeaders(token),
+      'upload-length': String(sizeBytes),
+      'upload-metadata': encodeTusMetadata({
+        bucketName: getBucket(),
+        objectName: storageKey,
+        contentType: mimeType,
+      }),
+    },
+  });
+  const location = res.headers.get('location') || '';
+  let body: { uploadId?: string; id?: string; uploadUrl?: string; url?: string } = {};
+  try {
+    body = (await res.json()) as typeof body;
+  } catch {
+    /* TUS creation replies may be empty; Location header is authoritative. */
   }
-  return normalizeEtag(etag);
+  const uploadUrl = location || body.uploadUrl || body.url || '';
+  if (!res.ok || !uploadUrl) {
+    throw new Error(`STORAGE_ERROR: TUS session creation failed (${res.status}).`);
+  }
+  const uploadId = body.uploadId || body.id || uploadUrl.split('/').filter(Boolean).pop() || '';
+  if (!uploadId) throw new Error('STORAGE_ERROR: TUS session creation returned no upload id.');
+  return { uploadId, uploadUrl, token };
 }
 
-/** Abort a multipart upload (kept for API compatibility; TUS used instead). */
-async function abortMultipartUpload(storageKey: string, uploadId: string): Promise<void> {}
+/** Rebuild the TUS upload URL for a stored upload id (last Location segment). */
+function getTusUploadUrl(uploadId: string): string {
+  return `${getStorageBase()}/upload/resumable/sign/${uploadId}`;
+}
+
+/**
+ * Current uploaded byte offset for a TUS session (HEAD + Upload-Offset).
+ * HEAD needs no authorization in the Supabase TUS protocol. Returns null when
+ * the session is gone (completed-and-published or aborted/expired).
+ */
+async function getTusOffset(uploadId: string): Promise<number | null> {
+  try {
+    const res = await fetch(getTusUploadUrl(uploadId), { method: 'HEAD', headers: tusHeaders() });
+    if (!res.ok) return null;
+    const header = res.headers.get('upload-offset');
+    if (header !== null) {
+      const n = Number(header);
+      return Number.isFinite(n) ? n : null;
+    }
+    return 0;
+  } catch {
+    return null;
+  }
+}
+
+/** Abort a TUS upload (DELETE). Server-side only; fresh signature is minted. */
+async function abortTusUpload(storageKey: string, uploadId: string): Promise<void> {
+  try {
+    const { token } = await signSingleUploadUrl(storageKey, 'application/octet-stream', 0);
+    await fetch(getTusUploadUrl(uploadId), { method: 'DELETE', headers: tusHeaders(token) });
+  } catch {
+    // Best-effort: expired sessions are reaped by storage itself.
+  }
+}
 
 /** Idempotent object deletion (missing object counts as deleted). */
 async function deleteObject(storageKey: string): Promise<void> {
@@ -181,14 +247,6 @@ async function headObject(storageKey: string): Promise<{ sizeBytes: number; mime
   } catch {
     return null;
   }
-}
-
-/** Server-side listing of uploaded parts — never trusts client-reported ETags. */
-async function listUploadedParts(
-  storageKey: string,
-  uploadId: string,
-): Promise<Array<{ partNumber: number; etag: string; sizeBytes: number }>> {
-  return [];
 }
 
 /** Presigned GET URL for downloading. */
@@ -258,17 +316,16 @@ function isStorageConfigured(): boolean {
 
 /** Export all functions for files.ts consumption. */
 export {
-  abortMultipartUpload,
-  completeMultipartUpload,
-  createMultipartUpload,
+  abortTusUpload,
+  createTusUpload,
   deleteObject,
   getFileConfig,
   getObjectStream,
+  getTusOffset,
+  getTusUploadUrl,
   headObject,
   isStorageConfigured,
-  listUploadedParts,
   normalizeEtag,
   signDownloadUrl,
-  signPartUploadUrls,
   signSingleUploadUrl,
 };

@@ -25,7 +25,7 @@ function corsHeaders(req) {
       req.headers['access-control-request-headers'] ||
       'authorization, apikey, content-type, x-client-info, x-supabase-api-version, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version, prefer, accept, accept-profile, content-profile, range, x-upsert',
     'access-control-allow-methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD',
-    'access-control-expose-headers': 'content-range, content-location, x-supabase-api-version, retry-after, location',
+    'access-control-expose-headers': 'content-range, content-location, x-supabase-api-version, retry-after, location, upload-offset, tus-resumable, etag',
     'access-control-max-age': '86400',
     vary: 'Origin',
   };

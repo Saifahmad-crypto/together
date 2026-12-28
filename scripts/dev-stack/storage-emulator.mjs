@@ -28,6 +28,7 @@
 import fs from 'node:fs';
 import pth from 'node:path';
 import http from 'node:http';
+import os from 'node:os';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
@@ -90,6 +91,7 @@ function corsResponse(res, origin) {
   res.setHeader('access-control-allow-methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
   res.setHeader('access-control-allow-headers', 'authorization, apikey, content-type, x-upsert, x-signature, upload-length, upload-metadata, tus-resumable, upload-offset');
   res.setHeader('access-control-max-age', '86400');
+  res.setHeader('access-control-expose-headers', 'Upload-Offset, Location, ETag, Tus-Resumable');
   res.setHeader('vary', 'Origin');
 }
 
@@ -160,6 +162,7 @@ const server = http.createServer(async (req, res) => {
 
         // Also store the mapping so we can verify later
         writeMeta(bucketName, objectName, {
+          tusToken: token,
           owner: 'local-emulator',
           uploadedAt: new Date().toISOString(),
           contentType,
@@ -210,7 +213,7 @@ const server = http.createServer(async (req, res) => {
           writeMeta(bucketName, objectName, {
             ...meta,
             size: body.length,
-            contentType: meta.contentType || 'application/octet-stream',
+            contentType: String(req.headers['content-type'] || '').split(';')[0].trim() || meta.contentType || 'application/octet-stream',
             uploadedAt: new Date().toISOString(),
           });
           sendJson(res, 200, {
@@ -388,112 +391,156 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // â”€â”€ TUS Resumable endpoints â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-    // POST /storage/v1/upload/resumable/sign â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-    if (req.method === 'POST' && path === '/storage/v1/upload/resumable/sign') {
-      let body = '';
-      req.on('data', chunk => body += chunk);
-      req.on('end', async () => {
-        let parsed;
-        try { parsed = JSON.parse(body); } catch { parsed = {}; }
+    // ── TUS Resumable endpoints (production semantics) ─────────────────────
+    // Creation:  POST /upload/resumable/sign + x-signature + Upload-Metadata +
+    //            Upload-Length → 201 + Location (…/sign/<uploadId>).
+    // Transfer:  PATCH …/sign/<id> with x-signature and Upload-Offset equal to
+    //            the server offset; HEAD returns Upload-Offset (no auth).
+    // Publish:   object appears atomically when offset reaches Upload-Length.
+    const tusIdFrom = (p) => {
+      const m = /\/upload\/resumable\/sign\/([^/]+)$/.exec(p);
+      return m ? decodeURIComponent(m[1]) : null;
+    };
+    const readTusMeta = (id) => readMeta(DEFAULT_BUCKET, `.tus/${id}`);
+    const tusChunksDir = (meta, id) =>
+      pth.join(ObjectDir(meta.bucketName || DEFAULT_BUCKET, meta.objectName || ''), '.tus-chunks', id);
 
-        const uploadLength = parsed.uploadLength || 0;
-        const contentType = parsed.contentType || 'application/octet-stream';
-        const metadata = parsed.metadata || {};
+    if (req.method === 'POST' && path.endsWith('/upload/resumable/sign')) {
+      const chunks = [];
+      req.on('data', chunk => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+      req.on('end', async () => {
+        let parsed = {};
+        try { parsed = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { parsed = {}; }
+        const bodyMeta = (parsed && parsed.metadata) || {};
+        // Standard TUS Upload-Metadata header: "key base64value,key2 base64value2"
+        const headerMeta = {};
+        const metaHeader = String(req.headers['upload-metadata'] || '');
+        for (const pair of metaHeader.split(',')) {
+          const sp = pair.trim().indexOf(' ');
+          if (sp > 0) {
+            const k = pair.trim().slice(0, sp);
+            try { headerMeta[k] = Buffer.from(pair.trim().slice(sp + 1), 'base64').toString('utf8'); } catch {}
+          }
+        }
+        const metadata = { ...bodyMeta, ...headerMeta };
         const bucketName = metadata.bucketName || DEFAULT_BUCKET;
         const objectName = metadata.objectName || '';
-
-        const bucketDir = BucketDir(bucketName);
-        fs.mkdirSync(bucketDir, { recursive: true });
-
-        // Generate a unique upload ID (UUID)
-        const uploadId = crypto.randomUUID();
-
-        // Store upload metadata
-        writeMeta(bucketName, `${objectName}/.tus/${uploadId}`, {
-          uploadId,
-          uploadLength,
-          contentType,
-          objectName,
-          createdAt: new Date().toISOString(),
-          offset: 0,
-        });
-
-        // Return the TUS upload URL (Location header style)
-        // The client will PUT/PATCH/HEAD/DELETE to this base URL with the uploadId
-        const uploadBase = `${HOST}:${PORT}/storage/v1/upload/resumable/${uploadId}`;
-
-        sendJson(res, 201, {
-          uploadId,
-          uploadUrl: uploadBase,
-          // The x-signature for TUS requests will be the token from createSignedUploadUrl
-          // For the emulator, we'll accept any x-signature header for simplicity
-        });
-      });
-      return;
-    }
-
-    // PUT /storage/v1/upload/resumable/:uploadId â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-    // Upload a chunk
-    if (req.method === 'PUT' && path.startsWith('/storage/v1/upload/resumable/')) {
-      const uploadId = path.slice('/storage/v1/upload/resumable/'.length);
-      let body = '';
-      req.on('data', chunk => body += chunk);
-      req.on('end', async () => {
-        const xSignature = req.headers['x-signature'] || '';
-        const uploadOffset = Number(req.headers['upload-offset'] || 0);
-
-        const metaKey = `${uploadId}/.tus/meta`;
-        const meta = readMeta(DEFAULT_BUCKET, metaKey); // simplified
-        if (!meta) {
-          sendJson(res, 404, { error: 'Upload not found' });
+        const uploadLength = Number(req.headers['upload-length'] ?? parsed.uploadLength ?? 0);
+        const contentType = metadata.contentType || parsed.contentType || 'application/octet-stream';
+        const signature = String(req.headers['x-signature'] || parsed.token || '');
+        if (!objectName || !Number.isFinite(uploadLength) || uploadLength < 0) {
+          sendJson(res, 400, { error: 'Missing objectName or upload length' });
           return;
         }
-
-        // Append the chunk
-        const objDir = ObjectDir(DEFAULT_BUCKET, `${meta.objectName || ''}/.tus`);
-        fs.mkdirSync(objDir, { recursive: true });
-        const chunkPath = pth.join(objDir, `chunk-${uploadOffset}`);
-        fs.writeFileSync(chunkPath, body, 'utf8');
-
-        // Update offset
-        writeMeta(DEFAULT_BUCKET, metaKey, {
-          ...meta,
-          offset: uploadOffset + body.length,
+        const objMeta = readMeta(bucketName, objectName);
+        if (signature && objMeta && objMeta.tusToken && signature !== objMeta.tusToken) {
+          sendJson(res, 401, { error: 'Invalid signature' });
+          return;
+        }
+        const uploadId = crypto.randomUUID();
+        writeMeta(bucketName, `.tus/${uploadId}`, {
+          uploadId,
+          bucketName,
+          objectName,
+          uploadLength,
+          contentType,
+          token: signature,
+          offset: 0,
+          createdAt: new Date().toISOString(),
         });
-
-        // Return the new offset
-        sendJson(res, 200, {
-          uploadOffset: meta.offset,
+        const location = `http://${HOST}:${GATEWAY_PORT}/storage/v1/upload/resumable/sign/${uploadId}`;
+        res.writeHead(201, {
+          'content-type': 'application/json; charset=utf-8',
+          location,
+          'tus-resumable': '1.0.0.0',
+          'access-control-expose-headers': 'Location, Upload-Offset, ETag',
         });
+        res.end(JSON.stringify({ uploadId, url: location, uploadUrl: location }));
       });
       return;
     }
 
-    // HEAD /storage/v1/upload/resumable/:uploadId â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-    if (req.method === 'HEAD' && path.startsWith('/storage/v1/upload/resumable/')) {
-      const uploadId = path.slice('/storage/v1/upload/resumable/'.length);
-      const xSignature = req.headers['x-signature'] || '';
-
-      const metaKey = `${uploadId}/.tus/meta`;
-      const meta = readMeta(DEFAULT_BUCKET, metaKey);
-      if (!meta || meta.offset === undefined) {
-        sendJson(res, 404, { error: 'Upload not found' });
+    if (req.method === 'PATCH' && tusIdFrom(path)) {
+      const uploadId = tusIdFrom(path);
+      const meta = readTusMeta(uploadId);
+      if (!meta) { sendJson(res, 404, { error: 'Upload not found' }); return; }
+      const signature = String(req.headers['x-signature'] || '');
+      if (meta.token && signature !== meta.token) {
+        sendJson(res, 401, { error: 'Invalid signature' });
         return;
       }
-
-      sendJson(res, 200, {
-        uploadOffset: meta.offset,
+      const uploadOffset = Number(req.headers['upload-offset']);
+      if (!Number.isFinite(uploadOffset) || uploadOffset !== meta.offset) {
+        sendJson(res, 409, { error: 'Invalid offset' }, { 'Upload-Offset': String(meta.offset) });
+        return;
+      }
+      const chunks = [];
+      req.on('data', chunk => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+      req.on('end', () => {
+        const body = Buffer.concat(chunks);
+        if (meta.offset + body.length > meta.uploadLength) {
+          sendJson(res, 413, { error: 'Upload exceeds declared length' });
+          return;
+        }
+        const dir = tusChunksDir(meta, uploadId);
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(pth.join(dir, String(meta.offset).padStart(12, '0')), body);
+        const newOffset = meta.offset + body.length;
+        res.setHeader('Upload-Offset', String(newOffset));
+        res.setHeader('Tus-Resumable', '1.0.0.0');
+        if (newOffset === meta.uploadLength) {
+          // Publish atomically: assemble chunks in offset order into the object.
+          const files = fs.readdirSync(dir).sort();
+          const data = Buffer.concat(files.map((f) => fs.readFileSync(pth.join(dir, f))));
+          const objDir = ObjectDir(meta.bucketName || DEFAULT_BUCKET, meta.objectName || '');
+          fs.mkdirSync(objDir, { recursive: true });
+          fs.writeFileSync(pth.join(objDir, 'data'), data);
+          writeMeta(meta.bucketName || DEFAULT_BUCKET, meta.objectName || '', {
+            owner: 'local-emulator',
+            uploadedAt: new Date().toISOString(),
+            contentType: meta.contentType || 'application/octet-stream',
+            size: data.length,
+            tusToken: meta.token || '',
+          });
+          fs.rmSync(dir, { recursive: true, force: true });
+          deleteMeta(meta.bucketName || DEFAULT_BUCKET, `.tus/${uploadId}`);
+        } else {
+          writeMeta(meta.bucketName || DEFAULT_BUCKET, `.tus/${uploadId}`, { ...meta, offset: newOffset });
+        }
+        res.writeHead(204);
+        res.end();
       });
       return;
     }
 
-    // DELETE /storage/v1/upload/resumable/:uploadId â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-    if (req.method === 'DELETE' && path.startsWith('/storage/v1/upload/resumable/')) {
-      const uploadId = path.slice('/storage/v1/upload/resumable/'.length);
-      // Remove the upload
-      deleteMeta(DEFAULT_BUCKET, `${uploadId}/.tus/meta`);
-      sendJson(res, 204, {});
+    if (req.method === 'HEAD' && tusIdFrom(path)) {
+      const meta = readTusMeta(tusIdFrom(path));
+      if (!meta) { res.writeHead(404); res.end(); return; }
+      res.writeHead(200, {
+        'Upload-Offset': String(meta.offset),
+        'Upload-Length': String(meta.uploadLength),
+        'Tus-Resumable': '1.0.0.0',
+        'Cache-Control': 'no-store',
+      });
+      res.end();
+      return;
+    }
+
+    if (req.method === 'DELETE' && tusIdFrom(path)) {
+      const uploadId = tusIdFrom(path);
+      const meta = readTusMeta(uploadId);
+      if (meta) {
+        const signature = String(req.headers['x-signature'] || '');
+        const privileged = Boolean(req.headers['authorization']);
+        if (meta.token && signature !== meta.token && !privileged) {
+          sendJson(res, 401, { error: 'Invalid signature' });
+          return;
+        }
+        deleteMeta(meta.bucketName || DEFAULT_BUCKET, `.tus/${uploadId}`);
+        try { fs.rmSync(tusChunksDir(meta, uploadId), { recursive: true, force: true }); } catch {}
+      }
+      res.writeHead(204);
+      res.end();
       return;
     }
 
