@@ -17,6 +17,8 @@ playwright-report/
 blob-report/
 .playwright/
 coverage/
+test-*.txt
+supabase/.temp/
 
 # local tooling
 .tmp/

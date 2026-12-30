@@ -178,10 +178,30 @@ async function ensurePostgres() {
   });
   try {
     await waitFor('PostgreSQL', PG_PORT, 30000);
+    await waitForPostgresReady(30000);
     log(`PostgreSQL is up on ${PG_PORT}`);
   } catch (error) {
     throw new Error(`${error.message}\n${tailLog(path.join(STACK_DIR, 'postgres.log'), 20)}`);
   }
+}
+
+async function waitForPostgresReady(timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  let lastError;
+  while (Date.now() < deadline) {
+    const client = new pg.Client({ connectionString: ADMIN_DB_URL });
+    try {
+      await client.connect();
+      await client.query('SELECT 1');
+      await client.end().catch(() => {});
+      return;
+    } catch (err) {
+      lastError = err;
+      await client.end().catch(() => {});
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  }
+  throw lastError ?? new Error('PostgreSQL did not become ready in time');
 }
 
 function applySqlFile(client, filePath) {

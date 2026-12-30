@@ -1,15 +1,39 @@
 import { cn } from '@/lib/cn';
 
 /**
- * TOGETHER mark: two overlapping circles with their shared space filled in
- * ember — two things becoming one place.
+ * TOGETHER mark: two interlocking rounded frames with a shared ember core —
+ * two devices / people meeting in one place.
  */
 export function LogoMark({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 32 32" fill="none" aria-hidden className={cn('size-7', className)}>
-      <circle cx="12" cy="16" r="8.25" stroke="currentColor" strokeWidth="2.4" />
-      <circle cx="20" cy="16" r="8.25" stroke="currentColor" strokeWidth="2.4" />
-      <path d="M16 8.785a8.25 8.25 0 0 1 0 14.43 8.25 8.25 0 0 1 0-14.43Z" fill="var(--accent)" />
+      <rect
+        x="4"
+        y="7.5"
+        width="15"
+        height="17"
+        rx="6"
+        stroke="currentColor"
+        strokeWidth="2.3"
+      />
+      <rect
+        x="13"
+        y="7.5"
+        width="15"
+        height="17"
+        rx="6"
+        stroke="currentColor"
+        strokeWidth="2.3"
+      />
+      <rect
+        x="13.25"
+        y="10.25"
+        width="5.5"
+        height="11.5"
+        rx="2.75"
+        fill="var(--accent)"
+      />
+      <circle cx="16" cy="16" r="1.5" fill="var(--paper, #fff)" />
     </svg>
   );
 }

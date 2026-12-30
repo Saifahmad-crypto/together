@@ -2,6 +2,7 @@
 import { defineConfig, envField } from 'astro/config';
 import react from '@astrojs/react';
 import cloudflare from '@astrojs/cloudflare';
+import vercel from '@astrojs/vercel';
 import tailwindcss from '@tailwindcss/vite';
 
 // TOGETHER runs as an SSR app. On Cloudflare Workers every page and API route
@@ -12,7 +13,7 @@ import tailwindcss from '@tailwindcss/vite';
 // watch under Workers CPU/duration limits during staging verification.
 export default defineConfig({
   output: 'server',
-  adapter: cloudflare(),
+  adapter: process.env.VERCEL ? vercel() : cloudflare(),
   // Supabase cookie sessions are used instead of Astro's KV-backed sessions,
   // so no SESSION KV binding is provisioned.
   session: false,
