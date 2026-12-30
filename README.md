@@ -4,7 +4,7 @@
 
 This repository contains the complete Phase 1 and Phase 2 product: a premium marketing site, email/password + Google authentication, a personal dashboard, private rooms with secure codes and invitation links (with QR sharing), room membership and roles, a Shared Files manager with a resumable multipart upload engine, browser-safe previews, single-file and ZIP downloads, upload/download history, configurable quotas, expiry + cleanup jobs, profile/theme/account settings, a hardened server API, Postgres migrations with Row Level Security, and an automated end-to-end test suite.
 
-> **Scope.** Realtime chat, messaging and presence are **not** part of this phase (Phase 3). No chat tables, routes or dependencies exist yet.
+> **Scope.** Includes Phase 1 (Foundation), Phase 2 (Cloud File Sharing Engine), plus realtime room chat, notifications, and guest access.
 
 ---
 
@@ -45,7 +45,7 @@ This repository contains the complete Phase 1 and Phase 2 product: a premium mar
 - **Cloudflare R2 via the S3 API** (`@aws-sdk/client-s3` + `@aws-sdk/s3-request-presigner`, server-only). The bucket is private; credentials never reach the browser. Object keys are server-generated (`rooms/<roomId>/<fileId>`). Uploads and previews/downloads use short-lived presigned URLs for one specific object (or one multipart part).
 - **RLS as defence in depth**: the anon key can read/write nothing directly; signed-in users can read only their own profile / rooms they belong to / files, upload sessions and download history of rooms they belong to, and update only their own profile. All privileged writes go through the server.
 - **Node SSR backend**: every privileged operation is an Astro API route with strict Zod validation, consistent JSON envelopes, and authorization that never trusts the client.
-- **Vercel adapter** for deployment (`.vercel/output` is produced by `npm run build`).
+- **Cloudflare Workers & Vercel adapters** for deployment (`@astrojs/cloudflare` by default, or `@astrojs/vercel` automatically when `VERCEL` is set).
 - **Tests**:
   - `supabase/tests/rls_test.sql` - real Postgres RLS + integrity suite, including the Phase 2 schema, RPCs, cascade and cleanup-job assertions (run with `npm run test:db`).
   - `tests/e2e/*.spec.ts` - Playwright end-to-end tests against the real UI, real Postgres, real PostgREST and an S3-compatible local storage emulator (see [docs/LOCAL-TESTING.md](docs/LOCAL-TESTING.md)).
@@ -58,7 +58,7 @@ This repository contains the complete Phase 1 and Phase 2 product: a premium mar
 
 Follow **[docs/SETUP.md](docs/SETUP.md)**. In short:
 
-1. Create a Supabase project and apply the four migrations in `supabase/migrations/` in filename order (SQL editor or `supabase db push`).
+1. Create a Supabase project and apply all migrations in `supabase/migrations/` in filename order (SQL editor or `supabase db push`).
 2. Create a private Cloudflare R2 bucket + API token, configure CORS and a lifecycle rule (all in SETUP.md section 4).
 3. Copy `.env.example` -> `.env` and fill in the Supabase keys, `INVITE_TOKEN_SECRET`, R2 credentials, and a `MAINTENANCE_SECRET`.
 4. Configure the Auth redirect URLs and email templates (all documented, copy-paste ready).

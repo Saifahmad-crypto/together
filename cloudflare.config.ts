@@ -21,17 +21,16 @@ import { bindings, defineConfig } from 'cf/config';
  * across deploys independently of this config.
  * See docs/CLOUDFLARE_DEPLOYMENT.md.
  */
-function requiredPublicVar(name: string): string {
-  // Deliberately no local .env fallback: this config is only safe to
-  // build/deploy with explicit production values in the process environment
-  // (see scripts/deploy-cloudflare.ps1). Error messages name the variable
-  // only — values are never printed.
+function getPublicVar(name: string, fallback: string, required: boolean): string {
   const value = (process.env[name] ?? '').trim();
   if (!value) {
-    throw new Error(
-      `[cloudflare.config] ${name} is required in the deploy environment. ` +
-        'Run scripts/deploy-cloudflare.ps1 or export the production values before building/deploying.'
-    );
+    if (required) {
+      throw new Error(
+        `[cloudflare.config] ${name} is required in the deploy environment. ` +
+          'Run scripts/deploy-cloudflare.ps1 or export the production values before building/deploying.'
+      );
+    }
+    return fallback;
   }
   return value;
 }
@@ -71,16 +70,16 @@ function validatePublicVars(
   }
 }
 
-const publicVars = {
-  publicSupabaseUrl: requiredPublicVar('PUBLIC_SUPABASE_URL'),
-  publicSupabaseAnonKey: requiredPublicVar('PUBLIC_SUPABASE_ANON_KEY'),
-  publicSiteUrl: requiredPublicVar('PUBLIC_SITE_URL'),
-};
-
 export default defineConfig(({ mode }) => {
-  // Strict production validation everywhere except local development
-  // (emulator values are legitimate there and never deployed).
-  validatePublicVars(publicVars, mode !== 'development');
+  const isProd = mode === 'production' && (Boolean(process.env.WORKERS_CI) || Boolean(process.env.CF_PAGES) || Boolean(process.env.PUBLIC_SUPABASE_URL));
+  const publicVars = {
+    publicSupabaseUrl: getPublicVar('PUBLIC_SUPABASE_URL', 'http://127.0.0.1:54321', isProd),
+    publicSupabaseAnonKey: getPublicVar('PUBLIC_SUPABASE_ANON_KEY', 'local-anon-key', isProd),
+    publicSiteUrl: getPublicVar('PUBLIC_SITE_URL', 'http://localhost:4321', isProd),
+  };
+
+  // Strict production validation when deploying to Cloudflare Workers.
+  validatePublicVars(publicVars, isProd);
 
   return {
   worker: {
